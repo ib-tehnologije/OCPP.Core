@@ -154,7 +154,7 @@ WHERE ChargePointId = 'MAP-MIXED-01' AND ConnectorId = 1;
 
   await page.goto("/Public/Start?cp=MAP-MIXED-01");
 
-  await expect(page.locator("#charger-sub")).toHaveText("Left connector");
+  await expect(page.locator("#charger-sub")).toHaveText("1A · Left connector");
   await expect(page.locator("#connector-status-text")).toHaveText("Preparing");
   await expect(page.locator("#availability-message")).toBeHidden();
 
