@@ -232,7 +232,7 @@ namespace OCPP.Core.Server.Tests
             Assert.Null(errorResult);
         }
 
-        private static void WithStatusNotificationSetup(Action<string, ControllerOCPP16, OCPPMiddleware> test, string vendor = "Alfen")
+        private static void WithStatusNotificationSetup(Action<string, ControllerOCPP16, OCPPMiddleware> test, string vendor = "Alfen", IDictionary<string, string>? config = null)
         {
             string databasePath = NewDatabasePath();
             try
@@ -243,7 +243,7 @@ namespace OCPP.Core.Server.Tests
                     setup.SaveChanges();
                 }
 
-                var middleware = CreateMiddleware(databasePath);
+                var middleware = config == null ? CreateMiddleware(databasePath) : CreateMiddleware(databasePath, config);
                 using var db = CreateContext(databasePath);
                 var status = new ChargePointStatus { Id = ChargePointId, Protocol = "ocpp1.6" };
                 var controller = new ControllerOCPP16(
@@ -289,6 +289,26 @@ namespace OCPP.Core.Server.Tests
                 // grace: now + 2 minutes (default), capped at authorized + 5 + 6
                 Assert.InRange(saved.StartDeadlineAtUtc!.Value, DateTime.UtcNow.AddSeconds(100), DateTime.UtcNow.AddSeconds(125));
                 Assert.Equal(0, saved.RemoteStartRetryCount);
+            }, config: RetryConfig(true));
+        }
+
+        [Fact]
+        public void StatusNotification_WithRetryDisabled_MarksButKeepsTheStartDeadline()
+        {
+            WithStatusNotificationSetup((db, controller, middleware) =>
+            {
+                DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+                var reservation = NewStartRequestedReservation(deadline: deadline);
+                Add(db, reservation);
+
+                SendStatus(controller, middleware, 1, "Available");
+
+                var saved = Load(db, reservation.ReservationId);
+                Assert.Equal(PaymentReservationStatus.StartRequested, saved.Status);
+                Assert.NotNull(saved.AwaitingReplugAtUtc);
+                Assert.Equal("status=Available", saved.LastConnectorFault);
+                // No retry will follow, so the connector and the payment hold are not kept longer.
+                Assert.Equal(deadline, saved.StartDeadlineAtUtc!.Value, TimeSpan.FromMilliseconds(1));
             });
         }
 

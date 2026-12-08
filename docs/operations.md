@@ -152,7 +152,7 @@ A skipped start answers with the reservation status and the reason; `Payments/Co
 | `MinIntervalSeconds` | `20` | Minimum gap between two remote starts of one reservation. |
 | `ExtendMinutes` | `3` | How far a retry moves the start deadline ahead. |
 | `MaxExtensionMinutes` | `6` | The deadline never passes authorization time + `StartWindowMinutes` + this value. |
-| `ReplugGraceMinutes` | `2` | The deadline is kept this far ahead while a re-plug is awaited. |
+| `ReplugGraceMinutes` | `2` | While retrying is enabled, the deadline is kept this far ahead while a re-plug is awaited. Not applied when `Enabled` is false. |
 | `DeferStartOnReplugFault` | `true` | Do not send the first start while the connector shows a re-plug fault. |
 | `ReplugFaultRules` | Alfen code `304`, Alfen info text "Cable connected without tag" | Replaces the defaults when set. A rule has `Vendor` (case-insensitive, matched against the boot-notification vendor; empty matches any), `VendorErrorCode` and `InfoContains`; all given criteria of a rule must match, any one rule is enough. |
 
