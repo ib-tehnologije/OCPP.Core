@@ -147,13 +147,17 @@ namespace OCPP.Core.Server
                 DateTime? observedAwaiting = reservation.AwaitingReplugAtUtc;
                 string observedFault = reservation.LastConnectorFault;
 
-                DateTime newDeadline = RemoteStartDeadline.Extend(
-                    observedDeadline,
-                    now,
-                    TimeSpan.FromMinutes(Math.Max(0, options.ReplugGraceMinutes)),
-                    reservation.AuthorizedAtUtc,
-                    startWindow,
-                    TimeSpan.FromMinutes(Math.Max(0, options.MaxExtensionMinutes)));
+                // The grace period only buys time for a retry; without retrying it would just hold the connector and
+                // the payment longer, so the deadline is extended only while retrying is enabled.
+                DateTime newDeadline = options.Enabled
+                    ? RemoteStartDeadline.Extend(
+                        observedDeadline,
+                        now,
+                        TimeSpan.FromMinutes(Math.Max(0, options.ReplugGraceMinutes)),
+                        reservation.AuthorizedAtUtc,
+                        startWindow,
+                        TimeSpan.FromMinutes(Math.Max(0, options.MaxExtensionMinutes)))
+                    : observedDeadline;
 
                 // Keep the more informative fault text when this signal is only a status change.
                 string description = faultSnapshot?.Describe();
