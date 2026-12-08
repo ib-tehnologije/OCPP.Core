@@ -240,6 +240,9 @@ async function stopTransaction({ protocol, client, connectorId, tag, transaction
   });
 }
 
+// OCPP 1.6 only: the first accepted remote start is ignored (vendor error 304) until the cable is re-plugged.
+export const ALFEN_304_SCENARIO = "alfen_304_replug";
+
 export function createProtocolScenarioDriver({
   protocol,
   chargePointId,
@@ -341,6 +344,26 @@ export function createProtocolScenarioDriver({
       state.activeTag = requestedTag;
     }
 
+    if (scenario === ALFEN_304_SCENARIO && state.remoteStartCount === 0) {
+      // A charger in vendor error 304: it accepts the start and then ignores it, and reports the fault.
+      state.remoteStartCount += 1;
+      state.summary.push({ event: "remote_start_ignored", atUtc: nowIsoUtc() });
+      void (async () => {
+        await sleep(300);
+        await client.call("StatusNotification", {
+          connectorId,
+          errorCode: "OtherError",
+          status: "Preparing",
+          info: "Cable connected without tag remove cable retry",
+          vendorId: "Alfen",
+          vendorErrorCode: "304",
+          timestamp: nowIsoUtc(),
+        });
+        state.faultReportedAtUtc = nowIsoUtc();
+      })();
+      return { status: "Accepted" };
+    }
+
     if (normalizedProtocol !== "1.6" && Number.isFinite(Number(payload?.remoteStartId))) {
       state.remoteStartId = Number(payload.remoteStartId);
     }
@@ -407,7 +430,7 @@ export function createProtocolScenarioDriver({
 
       if (normalizedProtocol === "1.6") {
         const boot = await client.call("BootNotification", {
-          chargePointVendor: "TestVendor",
+          chargePointVendor: scenario === ALFEN_304_SCENARIO ? "Alfen" : "TestVendor",
           chargePointModel: "ScenarioDriver",
         });
         assert(boot?.status === "Accepted", `OCPP 1.6 BootNotification not accepted for ${chargePointId}`);
@@ -468,6 +491,11 @@ export function createProtocolScenarioDriver({
     },
     close() {
       client.close();
+    },
+    async replug() {
+      await sendAvailable({ protocol: normalizedProtocol, client, connectorId });
+      await sendPreparing({ protocol: normalizedProtocol, client, connectorId });
+      state.summary.push({ event: "replugged", atUtc: nowIsoUtc() });
     },
     async signalPluggedIn() {
       if (preparingSent) {
@@ -545,7 +573,29 @@ export async function runApiScenario({
     assert(successResponse.ok, `Payments/Success failed for ${protocol}/${scenario}`);
 
     await driver.signalPluggedIn();
+
+    if (scenario === ALFEN_304_SCENARIO) {
+      assert(normalizeProtocol(protocol) === "1.6", `${ALFEN_304_SCENARIO} is an OCPP 1.6 scenario`);
+
+      // The first start is accepted but ignored; the fault report marks the reservation as waiting for a re-plug.
+      const replugStatus = await waitFor(async () => {
+        const response = await queryReservationStatus({ serverApiBase, apiKey, reservationId });
+        return response.ok && response.json?.startHint === "replug_cable" ? response.json : null;
+      }, {
+        timeoutMs: 30000,
+        errorMessage: `Re-plug hint not reached for ${protocol}/${scenario}`,
+      });
+      assert(replugStatus.status === "StartRequested", `Expected StartRequested while awaiting re-plug, got ${replugStatus.status}`);
+      assert(driver.state.remoteStartCount === 1 && driver.state.transactionId == null, "The ignored start must not have started a session");
+
+      await driver.replug();
+    }
+
     await driver.waitUntilStarted();
+
+    if (scenario === ALFEN_304_SCENARIO) {
+      assert(driver.state.remoteStartCount === 2, `Expected exactly one re-sent remote start, got ${driver.state.remoteStartCount - 1}`);
+    }
 
     const chargingStatus = await waitFor(async () => {
       const response = await queryReservationStatus({ serverApiBase, apiKey, reservationId });
@@ -617,6 +667,10 @@ export async function runApiScenario({
       const idleAmount = Number(finalStatus.transactionIdleFeeAmount ?? 0);
       assert(finalStatus.idleBillingPausedByWindow === true, `Quiet-hours flag missing for ${protocol}/${scenario}`);
       assert(idleMinutes === 0 && idleAmount === 0, `Quiet-hours idle billing should be suppressed for ${protocol}/${scenario}`);
+    }
+
+    if (scenario === ALFEN_304_SCENARIO) {
+      assert(Number(chargingStatus.remoteStartRetryCount) === 1, `Expected remoteStartRetryCount=1, got ${chargingStatus.remoteStartRetryCount}`);
     }
 
     if (scenario === "live_meter_progress") {

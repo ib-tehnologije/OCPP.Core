@@ -147,7 +147,7 @@ A skipped start answers with the reservation status and the reason; `Payments/Co
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Enabled` | `false` | Master switch. While `false` the status page never asks for a re-plug (the hint stays `starting`). |
+| `Enabled` | `false` | Master switch for re-sending starts and for deferring the first start. While `false` nothing is sent beyond the normal start and the status page never asks for a re-plug (the hint stays `starting`). |
 | `MaxRetries` | `2` | Re-sent remote starts per reservation. |
 | `MinIntervalSeconds` | `20` | Minimum gap between two remote starts of one reservation. |
 | `ExtendMinutes` | `3` | How far a retry moves the start deadline ahead. |
@@ -156,7 +156,11 @@ A skipped start answers with the reservation status and the reason; `Payments/Co
 | `DeferStartOnReplugFault` | `true` | Do not send the first start while the connector shows a re-plug fault. |
 | `ReplugFaultRules` | Alfen code `304`, Alfen info text "Cable connected without tag" | Replaces the defaults when set. A rule has `Vendor` (case-insensitive, matched against the boot-notification vendor; empty matches any), `VendorErrorCode` and `InfoContains`; all given criteria of a rule must match, any one rule is enough. |
 
-Marking a start as waiting for a re-plug (`AwaitingReplugAtUtc`, deadline grace) is always on and sends nothing to the charger. The schema change is the SQL Server migration `AddRemoteStartRetryState` (three columns on `ChargePaymentReservation`; existing rows get `RemoteStartRetryCount = 0`).
+Marking a start as waiting for a re-plug (`AwaitingReplugAtUtc`, deadline grace) is always on and sends nothing to the charger. Sending is only done with `Enabled=true`.
+
+Each re-sent start is logged (`RemoteStartRetry` in the server log) and written to `MessageLog` with `Message=RemoteStartRetry` and a `Result` such as `reservation=<id>;attempt=1/2;reason=Preparing;fault=error=OtherError; vendorCode=304; info=...;result=Accepted`. `attempt` counts re-sent starts only (the first start is not one), `reason` is the trigger, `fault` is the stored `LastConnectorFault`, and `result` is the charger's answer (`Accepted`, `Rejected`, `Timeout`, `Error`, ...). To trace a stuck start, read these rows together with the connector's `StatusNotification` rows (the `VendorErrorCode=` part) and the reservation's `RemoteStartResult` (`Retry:<result>` after a failed retry), `RemoteStartRetryCount` and `AwaitingReplugAtUtc`.
+
+Risk when enabling: a charger that accepted the earlier start late may start charging after a retry was accepted too. The retry is sent only after the connector showed a fault, `Available`, `Faulted` or `Unavailable`, and a second start while the connector is `Preparing` is normally ignored or rejected by a charger that already runs a transaction, but this is vendor behavior. Enable it per deployment after checking the charge point models in use; keep `MaxRetries` low. `MinIntervalSeconds` counts from the last start result, so a customer who re-plugs very quickly after the first start was accepted may need to re-plug once more. The schema change is the SQL Server migration `AddRemoteStartRetryState` (three columns on `ChargePaymentReservation`; existing rows get `RemoteStartRetryCount = 0`).
 
 ### Management payment pages
 

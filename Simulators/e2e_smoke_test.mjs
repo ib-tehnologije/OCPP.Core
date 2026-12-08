@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { httpJson, httpText } from "./lib/test_support.mjs";
-import { runApiScenario } from "./lib/protocol_scenarios.mjs";
+import { ALFEN_304_SCENARIO, runApiScenario } from "./lib/protocol_scenarios.mjs";
 import { setIdleWindowForScenario } from "./lib/sqlite_helpers.mjs";
 
 const MGMT_HTTP_BASE = process.env.MGMT_HTTP_BASE ?? "http://127.0.0.1:8082";
@@ -42,7 +42,8 @@ async function main() {
   };
 
   for (const target of protocolTargets) {
-    for (const scenario of scenarios) {
+    const targetScenarios = target.protocol === "1.6" ? [...scenarios, ALFEN_304_SCENARIO] : scenarios;
+    for (const scenario of targetScenarios) {
       if (scenario === "quiet_hours_idle_excluded" && !SQLITE_DB_PATH) {
         throw new Error("SQLITE_DB_PATH is required for quiet_hours_idle_excluded");
       }
