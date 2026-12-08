@@ -169,8 +169,8 @@ namespace OCPP.Core.Server.Tests
         private readonly object _gate = new object();
         private readonly List<string> _frames = new List<string>();
 
-        /// <summary>Set after construction: the middleware that owns the request queue.</summary>
-        public OCPPMiddleware Middleware { get; set; }
+        /// <summary>Set after construction: the middlewares whose request queues the answer completes.</summary>
+        public List<OCPPMiddleware> Middlewares { get; } = new List<OCPPMiddleware>();
 
         /// <summary>Result JSON for the next RemoteStartTransaction; null leaves the request unanswered (timeout).</summary>
         public Func<string> Answer { get; set; } = () => "{\"status\":\"Accepted\"}";
@@ -208,9 +208,12 @@ namespace OCPP.Core.Server.Tests
 
             if (BeforeAnswer != null) await BeforeAnswer();
             string answer = Answer?.Invoke();
-            if (answer != null && Middleware != null)
+            if (answer != null)
             {
-                RemoteStartRetryTestSupport.CompleteQueuedRequests(Middleware, answer);
+                foreach (var middleware in Middlewares)
+                {
+                    RemoteStartRetryTestSupport.CompleteQueuedRequests(middleware, answer);
+                }
             }
         }
     }

@@ -70,7 +70,7 @@ namespace OCPP.Core.Server
 
                     if (newStatus == ConnectorStatusEnum.Preparing)
                     {
-                        ocppMiddleware?.NotifyConnectorPreparing(ChargePointStatus.Id, connectorId);
+                        ocppMiddleware?.NotifyConnectorPreparing(ChargePointStatus.Id, connectorId, faultSnapshot);
                     }
                 }
                 else

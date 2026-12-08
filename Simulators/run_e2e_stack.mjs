@@ -112,6 +112,8 @@ async function main() {
     Notifications__SinkDirectory: runtime.emailSinkDir,
     Invoices__Enabled: "false",
     Payments__IdleFeeExcludedTimeZoneId: "UTC",
+    Payments__RemoteStartRetry__Enabled: "true",
+    Payments__RemoteStartRetry__MinIntervalSeconds: "0",
     Kestrel__Endpoints__Http__Url: SERVER_HTTP_BASE,
     ...buildPaymentProviderServerEnv({
       provider: PAYMENT_PROVIDER,
