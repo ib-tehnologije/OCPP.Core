@@ -72,7 +72,10 @@ namespace OCPP.Core.Management.Controllers
                 return View(GetViewName(origin), pendingModel);
             }
 
-            ClearRecoveryCookie();
+            // While the reservation is active (paid, starting or charging) the recovery cookie stays: a payer who
+            // opens the start page again for the same connector is sent back to this reservation's status page
+            // instead of being told the connector is busy.
+            ClearRecoveryCookieUnlessActive(status);
 
             if (!apiResult.Success)
             {
@@ -158,7 +161,7 @@ namespace OCPP.Core.Management.Controllers
                 return View(GetViewName(origin), unknown);
             }
 
-            ClearRecoveryCookie();
+            ClearRecoveryCookieUnlessActive(status);
 
             if (IsPublicOrigin(origin) && IsActiveSessionStatus(status))
             {
@@ -320,11 +323,13 @@ namespace OCPP.Core.Management.Controllers
             }
 
             var statusResult = await GetAsync($"Payments/Status?reservationId={reservationId}");
-            if (!IsPaymentStillPending(ExtractStatus(statusResult.Payload)))
+            string reservationStatus = ExtractStatus(statusResult.Payload);
+            if (!IsPaymentStillPending(reservationStatus))
             {
                 // While the payment is still pending (for example after a throttled return), the start page needs the
-                // recovery cookie to resume or cancel the checkout.
-                ClearRecoveryCookie();
+                // recovery cookie to resume or cancel the checkout; while the reservation is active it sends the payer
+                // back here.
+                ClearRecoveryCookieUnlessActive(reservationStatus);
             }
             var model = new PaymentStatusViewModel
             {
@@ -487,6 +492,20 @@ namespace OCPP.Core.Management.Controllers
             }
 
             return "Result";
+        }
+
+        /// <summary>
+        /// Clears the public recovery cookie unless the reservation is still active (<c>Authorized</c>,
+        /// <c>StartRequested</c>, <c>Charging</c> or <c>WaitingForDisconnect</c>). The cookie expires on its own
+        /// (<see cref="PublicPaymentRecoveryCookie"/> lifetime) and is cleared by the start page once the reservation
+        /// ends.
+        /// </summary>
+        private void ClearRecoveryCookieUnlessActive(string status)
+        {
+            if (!IsActiveSessionStatus(status))
+            {
+                ClearRecoveryCookie();
+            }
         }
 
         private void ClearRecoveryCookie()

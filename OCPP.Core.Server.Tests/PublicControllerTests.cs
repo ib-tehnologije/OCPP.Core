@@ -1794,6 +1794,111 @@ namespace OCPP.Core.Server.Tests
             }
         }
 
+        [Theory]
+        [InlineData(PaymentReservationStatus.Authorized)]
+        [InlineData(PaymentReservationStatus.StartRequested)]
+        [InlineData(PaymentReservationStatus.Charging)]
+        public async Task Start_RecoveryForActiveReservation_SendsThePayerBackToTheirStatusPage(string reservationStatus)
+        {
+            // A payer whose start did not go through opens the start page again for the same connector: they get their
+            // own reservation's status page (with its instructions), not "Connector busy" and not a second payment.
+            string databasePath = Path.Combine(Path.GetTempPath(), $"public-controller-recovery-active-{Guid.NewGuid():N}.sqlite");
+            Guid reservationId = Guid.Parse("78787878-7878-7878-7878-787878787878");
+
+            try
+            {
+                SeedRecoveryChargePoint(databasePath, "CP-RECOVERY-ACTIVE");
+
+                var resumePayload = new JObject
+                {
+                    ["status"] = "Status",
+                    ["reservationId"] = reservationId.ToString(),
+                    ["reservationStatus"] = reservationStatus,
+                    ["checkoutUrl"] = null,
+                    ["error"] = null,
+                    ["locksConnector"] = true
+                };
+                using var server = TestHttpServer.Start(request =>
+                    request.Path == "/API/Payments/Resume"
+                        ? TestHttpResponse.Json(resumePayload.ToString())
+                        : TestHttpResponse.Json("[]"));
+
+                using var actionContext = CreateContext(databasePath);
+                var controller = CreateController(
+                    actionContext,
+                    new Dictionary<string, string?>
+                    {
+                        ["ServerApiUrl"] = $"{server.BaseUri}API"
+                    },
+                    new PublicPaymentRecoveryPayload
+                    {
+                        ReservationId = reservationId,
+                        ChargePointId = "CP-RECOVERY-ACTIVE",
+                        ConnectorId = 1,
+                        CreatedAtUtc = DateTime.UtcNow
+                    });
+
+                var result = await controller.Start("CP-RECOVERY-ACTIVE", null);
+
+                var redirect = Assert.IsType<RedirectToActionResult>(result);
+                Assert.Equal("Status", redirect.ActionName);
+                Assert.Equal("Payments", redirect.ControllerName);
+                Assert.Equal(reservationId, redirect.RouteValues?["reservationId"]);
+                Assert.Equal("public", redirect.RouteValues?["origin"]);
+            }
+            finally
+            {
+                TryDelete(databasePath);
+            }
+        }
+
+        [Fact]
+        public async Task Start_RecoveryCookieForAnotherConnector_DoesNotResumeIt()
+        {
+            string databasePath = Path.Combine(Path.GetTempPath(), $"public-controller-recovery-other-connector-{Guid.NewGuid():N}.sqlite");
+            Guid reservationId = Guid.Parse("79797979-7979-7979-7979-797979797979");
+            bool resumeCalled = false;
+
+            try
+            {
+                SeedRecoveryChargePoint(databasePath, "CP-RECOVERY-OTHER");
+
+                using var server = TestHttpServer.Start(request =>
+                {
+                    if (request.Path == "/API/Payments/Resume")
+                    {
+                        resumeCalled = true;
+                    }
+
+                    return TestHttpResponse.Json("[]");
+                });
+
+                using var actionContext = CreateContext(databasePath);
+                var controller = CreateController(
+                    actionContext,
+                    new Dictionary<string, string?>
+                    {
+                        ["ServerApiUrl"] = $"{server.BaseUri}API"
+                    },
+                    new PublicPaymentRecoveryPayload
+                    {
+                        ReservationId = reservationId,
+                        ChargePointId = "CP-RECOVERY-OTHER",
+                        ConnectorId = 2,
+                        CreatedAtUtc = DateTime.UtcNow
+                    });
+
+                var result = await controller.Start("CP-RECOVERY-OTHER", 1);
+
+                Assert.IsNotType<RedirectToActionResult>(result);
+                Assert.False(resumeCalled);
+            }
+            finally
+            {
+                TryDelete(databasePath);
+            }
+        }
+
         [Fact]
         public async Task Start_RecoveryResumeUnknownStatus_LeavesStartPageUnchanged()
         {
