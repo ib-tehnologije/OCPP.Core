@@ -534,6 +534,8 @@ namespace OCPP.Core.Database
                     .IsConcurrencyToken();
                 entity.Property(e => e.AuthorizationReleaseState).HasMaxLength(50);
                 entity.Property(e => e.AuthorizationReleaseLastError).HasMaxLength(500);
+                entity.Property(e => e.RemoteStartRetryCount).HasDefaultValue(0);
+                entity.Property(e => e.LastConnectorFault).HasMaxLength(100);
 
                 entity.HasIndex(e => e.StripeCheckoutSessionId)
                     .HasDatabaseName("IX_PaymentReservations_StripeSession");

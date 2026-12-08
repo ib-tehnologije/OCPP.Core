@@ -150,6 +150,43 @@ namespace OCPP.Core.Server
         /// </summary>
         [JsonIgnore]
         public DateTimeOffset? IdleResumeCandidateAtUtc { get; set; }
+
+        /// <summary>
+        /// errorCode of the last OCPP 1.6 StatusNotification that reported fault details. In memory only.
+        /// </summary>
+        [JsonIgnore]
+        public string LastErrorCode { get; set; }
+
+        /// <summary>
+        /// vendorErrorCode of the last StatusNotification that reported fault details. In memory only.
+        /// </summary>
+        [JsonIgnore]
+        public string LastVendorErrorCode { get; set; }
+
+        /// <summary>
+        /// info text of the last StatusNotification that reported fault details. In memory only.
+        /// </summary>
+        [JsonIgnore]
+        public string LastInfo { get; set; }
+
+        /// <summary>
+        /// Server time of the last StatusNotification that reported fault details. Null when the last one was clean.
+        /// </summary>
+        [JsonIgnore]
+        public DateTimeOffset? LastFaultAtUtc { get; set; }
+
+        /// <summary>Fault details of the last status notification, or null when it was clean.</summary>
+        public OCPP.Core.Server.Payments.RemoteStartRetry.ConnectorFaultSnapshot GetFaultSnapshot()
+        {
+            if (!LastFaultAtUtc.HasValue) return null;
+            return new OCPP.Core.Server.Payments.RemoteStartRetry.ConnectorFaultSnapshot
+            {
+                ErrorCode = LastErrorCode,
+                VendorErrorCode = LastVendorErrorCode,
+                Info = LastInfo,
+                AtUtc = LastFaultAtUtc.Value
+            };
+        }
     }
 
     public enum ConnectorStatusEnum

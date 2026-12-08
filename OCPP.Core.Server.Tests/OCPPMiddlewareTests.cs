@@ -24,6 +24,8 @@ using Xunit;
 
 namespace OCPP.Core.Server.Tests
 {
+    // The middleware keeps charge point state in a static dictionary; these classes replace it, so they run one at a time.
+    [Collection("OcppMiddlewareStatusDictionary")]
     public class OCPPMiddlewareTests
     {
         [Fact]

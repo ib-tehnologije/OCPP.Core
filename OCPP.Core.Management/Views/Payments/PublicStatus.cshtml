@@ -722,7 +722,14 @@
                 badgeText.textContent = t("status.badge.error");
             } else {
                 badge.classList.add("waiting");
-                badgeText.textContent = data?.awaitingPlug === true ? t("status.badge.awaitingPlug") : t("status.badge.waiting");
+                const badgeHint = data?.startHint;
+                if (badgeHint === "replug_cable") {
+                    badgeText.textContent = t("status.badge.replug");
+                } else if (badgeHint === "start_stalled") {
+                    badgeText.textContent = t("status.badge.startStalled");
+                } else {
+                    badgeText.textContent = data?.awaitingPlug === true ? t("status.badge.awaitingPlug") : t("status.badge.waiting");
+                }
             }
         };
 
@@ -874,7 +881,9 @@
 
             const status = toLower(data?.status);
             const liveOcpp = toLower(data?.liveOcppStatus || data?.liveStatus);
-            const awaitingPlug = data?.awaitingPlug === true;
+            // startHint (server side) decides first; awaitingPlug stays as the fallback for servers that do not send it.
+            const startHint = data?.startHint || null;
+            const awaitingPlug = startHint ? startHint === "plug_cable" : data?.awaitingPlug === true;
             const deadline = parseDate(data?.startDeadlineAtUtc);
             const secondsRemaining = deadline ? Math.max(0, Math.floor((deadline.getTime() - Date.now()) / 1000)) : null;
             const idlePausedByWindow = data?.idleBillingPausedByWindow === true;
@@ -888,6 +897,12 @@
             } else if (liveOcpp === "suspendedevse") {
                 waitStatus.textContent = t("status.badge.pausedCharger");
                 if (waitHint) waitHint.textContent = t("status.hint.pausedCharger");
+            } else if (startHint === "replug_cable") {
+                waitStatus.textContent = t("status.badge.replug");
+                if (waitHint) waitHint.textContent = t("status.hint.replug");
+            } else if (startHint === "start_stalled") {
+                waitStatus.textContent = t("status.badge.startStalled");
+                if (waitHint) waitHint.textContent = t("status.hint.startStalled");
             } else if (awaitingPlug) {
                 waitStatus.textContent = t("status.badge.awaitingPlug");
                 if (waitHint) {

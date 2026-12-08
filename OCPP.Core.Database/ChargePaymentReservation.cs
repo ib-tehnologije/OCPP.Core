@@ -107,5 +107,11 @@ namespace OCPP.Core.Database
         public DateTime? AuthorizationReleaseNextAttemptAtUtc { get; set; }
         public DateTime? AuthorizationReleasedAtUtc { get; set; }
         public string AuthorizationReleaseLastError { get; set; }
+        /// <summary>Number of RemoteStartTransaction re-sends after the first accepted start (see RemoteStartRetry).</summary>
+        public int RemoteStartRetryCount { get; set; }
+        /// <summary>Set while an accepted start was apparently ignored by the charge point and a re-plug is expected.</summary>
+        public DateTime? AwaitingReplugAtUtc { get; set; }
+        /// <summary>Short description of the connector fault that triggered the re-plug wait (diagnostic, max 100).</summary>
+        public string LastConnectorFault { get; set; }
     }
 }

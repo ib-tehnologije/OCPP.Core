@@ -60,7 +60,13 @@ namespace OCPP.Core.Server
                     }
 
                     ApplyConnectorStatusTransition(connectorId, rawStatus, statusNotificationRequest.Timestamp);
+                    var faultSnapshot = RecordConnectorFault(
+                        connectorId,
+                        statusNotificationRequest.ErrorCode.ToString(),
+                        statusNotificationRequest.VendorErrorCode,
+                        statusNotificationRequest.Info);
                     ocppMiddleware?.NotifyConnectorOcppStatus(DbContext, ChargePointStatus, connectorId, rawStatus, statusNotificationRequest.Timestamp);
+                    ocppMiddleware?.NotifyConnectorStartSignal(DbContext, ChargePointStatus.Id, connectorId, rawStatus, faultSnapshot);
 
                     if (newStatus == ConnectorStatusEnum.Preparing)
                     {

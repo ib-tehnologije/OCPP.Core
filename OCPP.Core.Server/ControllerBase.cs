@@ -24,6 +24,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Schema;
 using OCPP.Core.Database;
 using OCPP.Core.Server.Payments;
+using OCPP.Core.Server.Payments.RemoteStartRetry;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -306,6 +307,40 @@ namespace OCPP.Core.Server
             return string.Equals(normalizedStatus, OcppConnectorStatus.Available, StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(normalizedStatus, OcppConnectorStatus.Unavailable, StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(normalizedStatus, OcppConnectorStatus.Faulted, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Remembers the fault details of an OCPP 1.6 StatusNotification on the live connector and returns them
+        /// (null when the notification is clean: NoError, no vendor code, no info). Called after the status transition.
+        /// </summary>
+        protected ConnectorFaultSnapshot RecordConnectorFault(int connectorId, string errorCode, string vendorErrorCode, string info)
+        {
+            OnlineConnectorStatus ocs = GetOrCreateOnlineConnectorStatus(connectorId, out bool isNew);
+
+            bool hasError = !string.IsNullOrWhiteSpace(errorCode) &&
+                            !string.Equals(errorCode.Trim(), "NoError", StringComparison.OrdinalIgnoreCase);
+            bool hasFault = hasError || !string.IsNullOrWhiteSpace(vendorErrorCode) || !string.IsNullOrWhiteSpace(info);
+            if (hasFault)
+            {
+                ocs.LastErrorCode = errorCode;
+                ocs.LastVendorErrorCode = vendorErrorCode;
+                ocs.LastInfo = info;
+                ocs.LastFaultAtUtc = DateTimeOffset.UtcNow;
+            }
+            else
+            {
+                ocs.LastErrorCode = null;
+                ocs.LastVendorErrorCode = null;
+                ocs.LastInfo = null;
+                ocs.LastFaultAtUtc = null;
+            }
+
+            if (isNew)
+            {
+                TryAddOnlineConnectorStatus(connectorId, ocs, "StatusNotification");
+            }
+
+            return ocs.GetFaultSnapshot();
         }
 
         protected void ApplyConnectorStatusTransition(int connectorId, string rawStatus, DateTimeOffset? statusTime)

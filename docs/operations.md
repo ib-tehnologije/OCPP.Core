@@ -61,7 +61,7 @@ Important configuration areas:
 | OCPP | `MessageDumpDir`, `MessageDumpRetentionHours`, `MessageDumpCleanupIntervalMinutes`, `DbMessageLog`, `ShowIndexInfo`, `MaxMessageSize`, `ValidateMessages`, `DenyConcurrentTx`, `HeartBeatInterval` |
 | Maintenance | `Maintenance:PendingPaymentTimeoutMinutes`, `Maintenance:ReservationTimeoutMinutes`, `Maintenance:StatusReleaseMinutes`, `Maintenance:CleanupIntervalSeconds`, `Maintenance:IdleWarningSweepSeconds`, `Maintenance:AvailableStatusOpenTransactionGraceMinutes`, `Maintenance:AuthorizationReleaseMaxAttempts`, `Maintenance:AuthorizationReleaseRetryBaseMinutes`, `Maintenance:AuthorizationReleaseInProgressTimeoutMinutes`, `Maintenance:SettlementRetryWindowMinutes` |
 | Message retention | `Maintenance:MessageLogRetention:Enabled`, `Maintenance:MessageLogRetention:DryRun`, `Maintenance:MessageLogRetention:RetentionDays`, `Maintenance:MessageLogRetention:BatchSize`, `Maintenance:MessageLogRetention:CleanupIntervalMinutes` |
-| Payments | `Payments:DefaultProvider`, `Payments:Provider` (legacy), `Payments:ReturnBaseUrl`, `Payments:Currency`, `Payments:ProductName`, `Payments:RequirePreparingBeforeRemoteStart`, `Payments:RemoteStartIdTokenType`, `Payments:StartWindowMinutes`, `Payments:MinimumSessionFeeKwh`, `Payments:MinimumChargeAmountCents`, `Payments:IdleFeeExcludedWindow`, `Payments:IdleFeeExcludedTimeZoneId`, `Payments:NightTariffTimeZoneId`, `Payments:IdleAutoStopMinutes`, `Payments:ChargerResponseTimeoutMs`, `Payments:Vies:Enabled`, `Payments:Vies:TimeoutSeconds` |
+| Payments | `Payments:DefaultProvider`, `Payments:Provider` (legacy), `Payments:ReturnBaseUrl`, `Payments:Currency`, `Payments:ProductName`, `Payments:RequirePreparingBeforeRemoteStart`, `Payments:RemoteStartIdTokenType`, `Payments:StartWindowMinutes`, `Payments:MinimumSessionFeeKwh`, `Payments:MinimumChargeAmountCents`, `Payments:IdleFeeExcludedWindow`, `Payments:IdleFeeExcludedTimeZoneId`, `Payments:NightTariffTimeZoneId`, `Payments:IdleAutoStopMinutes`, `Payments:ChargerResponseTimeoutMs`, `Payments:RemoteStartRetry:*`, `Payments:Vies:Enabled`, `Payments:Vies:TimeoutSeconds` |
 | Stripe | `Stripe:Enabled`, `Stripe:UseMockServices`, `Stripe:ApiKey`, `Stripe:WebhookSecret`, `Stripe:AllowInsecureWebhooks`, `Stripe:Currency`, `Stripe:ReturnBaseUrl`, `Stripe:ProductName`, `Stripe:MockCustomerEmail`, `Stripe:MockDiagnosticsDirectory` |
 | Saferpay | `Saferpay:Enabled`, `Saferpay:BaseUrl`, `Saferpay:CustomerId`, `Saferpay:TerminalId`, `Saferpay:ApiUsername`, `Saferpay:ApiPassword`, `Saferpay:SpecVersion`, `Saferpay:NotifyBaseUrl`, `Saferpay:NotifySecret`, `Saferpay:PreAuth`, `Saferpay:PaymentMethods`, `Saferpay:Wallets`, `Saferpay:LanguageCode`, `Saferpay:ConfigSet`, `Saferpay:Condition`, `Saferpay:CollectPayerEmail`, `Saferpay:CardHolderName`, `Saferpay:TimeoutSeconds`, `Saferpay:CheckoutLifetimeMinutes`, `Saferpay:UseMockServices`, `Saferpay:MockCheckoutBaseUrl`, `Saferpay:MockPayerEmail`, `Saferpay:MockAssertOutcome`, `Saferpay:MockInquireNotFoundSeconds` |
 | Notifications | `Notifications:EnableCustomerEmails`, `Notifications:IdleWarningLeadMinutes`, `Notifications:SinkDirectory`, `Notifications:FromAddress`, `Notifications:FromName`, `Notifications:ReplyToAddress`, `Notifications:BccAddress`, `Notifications:Smtp:*` |
@@ -140,6 +140,23 @@ The browser return (`Payments/Confirm`), `Payments/Resume` when it answers `Stat
 A skipped start answers with the reservation status and the reason; `Payments/Confirm` returns them as `status` and `reason`. Before this rule, a repeated or parallel return could send a second remote start while the first was in flight. If the charger rejected the duplicate, the reservation became `StartRejected` and its hold was cancelled, while the accepted start charged a session that could no longer be linked.
 
 `Payments/Resume` answers first and starts afterwards, because the public start page waits only 30 seconds for it. The answer keeps its shape (`status`, `reservationId`, `reservationStatus`, `checkoutUrl`, `error`, `locksConnector`).
+
+### Remote start retry settings
+
+`Payments:RemoteStartRetry` (see `OCPP.Core.Server/appsettings.json`) handles chargers that accept a remote start and then ignore it until the cable is plugged out and in again. Defaults:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `false` | Master switch. While `false` the status page never asks for a re-plug (the hint stays `starting`). |
+| `MaxRetries` | `2` | Re-sent remote starts per reservation. |
+| `MinIntervalSeconds` | `20` | Minimum gap between two remote starts of one reservation. |
+| `ExtendMinutes` | `3` | How far a retry moves the start deadline ahead. |
+| `MaxExtensionMinutes` | `6` | The deadline never passes authorization time + `StartWindowMinutes` + this value. |
+| `ReplugGraceMinutes` | `2` | While retrying is enabled, the deadline is kept this far ahead while a re-plug is awaited. Not applied when `Enabled` is false. |
+| `DeferStartOnReplugFault` | `true` | Do not send the first start while the connector shows a re-plug fault. |
+| `ReplugFaultRules` | Alfen code `304`, Alfen info text "Cable connected without tag" | Replaces the defaults when set. A rule has `Vendor` (case-insensitive, matched against the boot-notification vendor; empty matches any), `VendorErrorCode` and `InfoContains`; all given criteria of a rule must match, any one rule is enough. |
+
+Marking a start as waiting for a re-plug (`AwaitingReplugAtUtc`, deadline grace) is always on and sends nothing to the charger. The schema change is the SQL Server migration `AddRemoteStartRetryState` (three columns on `ChargePaymentReservation`; existing rows get `RemoteStartRetryCount = 0`).
 
 ### Management payment pages
 

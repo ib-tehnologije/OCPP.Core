@@ -205,7 +205,9 @@ namespace OCPP.Core.Server.Payments
                         db,
                         reservation,
                         loadedStatus,
-                        row => row.TransactionId == null,
+                        // The deadline condition keeps a start that was extended after the query above (re-plug grace,
+                        // remote start retry) from being closed with its old deadline.
+                        row => row.TransactionId == null && row.StartDeadlineAtUtc <= now,
                         saveWhenNotRelational: false))
                 {
                     _logger.LogInformation(
