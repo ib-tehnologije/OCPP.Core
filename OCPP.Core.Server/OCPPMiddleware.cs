@@ -29,6 +29,7 @@ using OCPP.Core.Database;
 using OCPP.Core.Server.Payments;
 using OCPP.Core.Server.Payments.Invoices;
 using OCPP.Core.Server.Payments.Providers;
+using OCPP.Core.Server.Payments.RemoteStartRetry;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -3004,6 +3005,11 @@ namespace OCPP.Core.Server
             }
             string sessionStage = ResolveSessionStage(reservation, transaction, activeTx, liveStatus, liveOcppStatus, persistedStatus);
 
+            var retryOptions = GetRemoteStartRetryOptions();
+            bool liveReplugFault = string.Equals(reservation.Status, PaymentReservationStatus.StartRequested, StringComparison.OrdinalIgnoreCase) &&
+                                   HasLiveReplugFault(dbContext, reservation.ChargePointId, reservation.ConnectorId, retryOptions);
+            string startHint = PublicStartHintResolver.Resolve(reservation, liveReplugFault, retryOptions);
+
             var payload = new
             {
                 status = reservation.Status,
@@ -3026,6 +3032,10 @@ namespace OCPP.Core.Server
                 capturedAtUtc = reservation.CapturedAtUtc,
                 startDeadlineAtUtc = reservation.StartDeadlineAtUtc,
                 awaitingPlug = reservation.AwaitingPlug,
+                startHint,
+                remoteStartRetryCount = reservation.RemoteStartRetryCount,
+                remoteStartRetryMax = retryOptions.Enabled ? retryOptions.EffectiveMaxRetries : 0,
+                remoteStartRetryAwaitingReplugAtUtc = reservation.AwaitingReplugAtUtc,
                 remoteStartSentAtUtc = reservation.RemoteStartSentAtUtc,
                 remoteStartResult = reservation.RemoteStartResult,
                 remoteStartAcceptedAtUtc = reservation.RemoteStartAcceptedAtUtc,

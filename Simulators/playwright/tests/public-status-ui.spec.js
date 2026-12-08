@@ -171,3 +171,55 @@ test("public status explains when VIES is unavailable", async ({ page }) => {
     "VIES was unavailable, so the VAT registration could not be checked. Checkout continued and the format-validated number was retained.",
   );
 });
+
+test("public status asks for a re-plug when the charger ignored an accepted start", async ({ page }) => {
+  const reservationId = "66666666-6666-6666-6666-666666666666";
+  await mockStatusSequence(page, reservationId, [
+    buildStatusPayload({
+      reservationId,
+      status: "StartRequested",
+      sessionStage: "waiting",
+      startTransactionAtUtc: null,
+      liveOcppStatus: "Preparing",
+      liveChargeRateKw: null,
+      liveSessionEnergyKwh: null,
+      liveMeterKwh: null,
+      startHint: "replug_cable",
+      remoteStartRetryCount: 0,
+      remoteStartRetryMax: 2,
+    }),
+  ]);
+
+  await page.goto(`/Payments/Status?reservationId=${reservationId}&origin=public&lang=en`);
+
+  await expect(page.locator("#status-badge-text")).toHaveText("Re-plug the cable...");
+  await expect(page.locator("#wait-hint")).toHaveText(
+    "The charger did not start. Unplug the cable from your vehicle and plug it back in \u2013 charging will start automatically.",
+  );
+});
+
+test("public status reports a stalled start once the re-plug retries are used up", async ({ page }) => {
+  const reservationId = "77777777-7777-7777-7777-777777777777";
+  await mockStatusSequence(page, reservationId, [
+    buildStatusPayload({
+      reservationId,
+      status: "StartRequested",
+      sessionStage: "waiting",
+      startTransactionAtUtc: null,
+      liveOcppStatus: "Available",
+      liveChargeRateKw: null,
+      liveSessionEnergyKwh: null,
+      liveMeterKwh: null,
+      startHint: "start_stalled",
+      remoteStartRetryCount: 2,
+      remoteStartRetryMax: 2,
+    }),
+  ]);
+
+  await page.goto(`/Payments/Status?reservationId=${reservationId}&origin=public&lang=en`);
+
+  await expect(page.locator("#status-badge-text")).toHaveText("Charging did not start");
+  await expect(page.locator("#wait-hint")).toHaveText(
+    "Charging did not start. The reserved amount will be released; you have not been charged. Please try again or choose another connector.",
+  );
+});

@@ -90,6 +90,14 @@ Also inspect the generated migration and model snapshot manually for provider-sp
 - Reservation status changes that can race (browser return, provider signals, cancels, sweeps, settlement failures, the release lease) go through `PaymentCoordinator.TryCommitReservationTransition`, a compare-and-set `UPDATE` on the expected status. A new transition of that kind must use it too, and must handle the `false` result (the row was reloaded with the winner's state). The helper writes the SQLite `ActiveConnectorKey` itself, because `ExecuteUpdate` bypasses `SaveChanges`. On the in-memory test provider it falls back to `SaveChanges`, so races are covered only by the SQLite race tests (`PaymentCoordinatorProviderTests.Races.cs`).
 - Public portal changes may require Razor, CSS, JavaScript, server API, and Playwright updates.
 
+## Remote start retry state
+
+- `ChargePaymentReservation.AwaitingReplugAtUtc`, `LastConnectorFault` and `RemoteStartRetryCount` describe a start that was accepted but apparently ignored. They are diagnostic and drive the public hint; the reservation status stays `StartRequested`.
+- Fault details come from OCPP 1.6 `StatusNotification` only and live in memory on `OnlineConnectorStatus` (`[JsonIgnore]`, so `/API/Status` is unchanged). After a server restart a connector has no fault until its next notification.
+- The start-timeout sweep (`PaymentReservationCleanupService`) closes a start with a conditional update that also requires `StartDeadlineAtUtc <= now` (the sweep's own `now`). Any code that moves a start deadline must keep that condition valid; `RemoteStartRetryStateTests.Cleanup_LosesWhenTheDeadlineWasExtendedAfterTheSweepReadTheReservation` covers the race on SQLite.
+- Adding a vendor with the same behavior needs only a `ReplugFaultRules` entry, no code. Check a real status notification (`MessageLog`, action `StatusNotification`, the `VendorErrorCode=` part of the result) before adding a rule.
+- The checked-in SQLite fixtures under `SQLite/` are not refreshed for new columns (they already lack earlier ones); local and E2E databases are created by `EnsureCreated()`, so delete an old local database after pulling schema changes.
+
 ## Recurring Maintenance Tasks
 
 - Keep migrations and `OCPPCoreContextModelSnapshot.cs` aligned with entity/model changes.

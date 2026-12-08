@@ -64,6 +64,9 @@ namespace OCPP.Core.Database.Migrations
                     b.Property<bool?>("AwaitingPlug")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("AwaitingReplugAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<long?>("CapturedAmountCents")
                         .HasColumnType("bigint");
 
@@ -167,6 +170,10 @@ namespace OCPP.Core.Database.Migrations
                     b.Property<DateTime?>("InvoiceR1RequestedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("LastConnectorFault")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -233,6 +240,11 @@ namespace OCPP.Core.Database.Migrations
                     b.Property<string>("RemoteStartResult")
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("RemoteStartRetryCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<DateTime?>("RemoteStartSentAtUtc")
                         .HasColumnType("datetime2");

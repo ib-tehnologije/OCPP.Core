@@ -64,6 +64,7 @@ namespace OCPP.Core.Server
 
                     ApplyConnectorStatusTransition(connectorId, rawStatus, statusNotificationRequest.Timestamp);
                     ocppMiddleware?.NotifyConnectorOcppStatus(DbContext, ChargePointStatus, connectorId, rawStatus, statusNotificationRequest.Timestamp);
+                    ocppMiddleware?.NotifyConnectorStartSignal(DbContext, ChargePointStatus.Id, connectorId, rawStatus, null);
 
                     if (newStatus == ConnectorStatusEnum.Preparing)
                     {
