@@ -816,8 +816,16 @@ namespace OCPP.Core.Server
 
             if (RequirePreparingBeforeRemoteStart())
             {
-                bool preparing = IsConnectorPreparing(dbContext, reservation, cpStatus);
-                if (!preparing)
+                var retryOptions = GetRemoteStartRetryOptions();
+                bool ready = IsConnectorReadyForStart(dbContext, reservation, cpStatus, retryOptions);
+                if (!ready && IsConnectorPreparing(dbContext, reservation, cpStatus))
+                {
+                    // Preparing, but the connector shows a fault after which the charger ignores a start until the cable
+                    // is plugged out and in again. Sending now would be accepted and then ignored; wait for a clean Preparing.
+                    return DeferStartForReplug(dbContext, reservation, retryOptions, caller);
+                }
+
+                if (!ready)
                 {
                     // Only show "plug cable" when the connector is otherwise available.
                     // If it's occupied/faulted/unavailable, we keep AwaitingPlug=false and let UI show the real reason.
@@ -865,6 +873,7 @@ namespace OCPP.Core.Server
 
             // Cable is detected (Preparing) OR we don't require it.
             reservation.AwaitingPlug = false;
+            reservation.AwaitingReplugAtUtc = null;
             reservation.UpdatedAtUtc = _utcNow();
             dbContext.SaveChanges();
             return await TryStartChargingAsync(dbContext, reservation, caller);
@@ -920,10 +929,11 @@ namespace OCPP.Core.Server
             if (reservation.AwaitingPlug == true)
             {
                 _chargePointStatusDict.TryGetValue(reservation.ChargePointId, out var cpStatus);
-                if (RequirePreparingBeforeRemoteStart() && !IsConnectorPreparing(dbContext, reservation, cpStatus))
+                if (RequirePreparingBeforeRemoteStart() &&
+                    !IsConnectorReadyForStart(dbContext, reservation, cpStatus, GetRemoteStartRetryOptions()))
                 {
-                    // The Preparing status notification starts it when the cable is plugged in.
-                    return (reservation.Status, "AwaitingPlug");
+                    // The Preparing status notification starts it when the cable is plugged in (again, after a re-plug fault).
+                    return (reservation.Status, IsConnectorPreparing(dbContext, reservation, cpStatus) ? "AwaitingReplug" : "AwaitingPlug");
                 }
 
                 // The cable is already in (the Preparing trigger may have run before AwaitingPlug was saved). Claim the
@@ -1055,6 +1065,7 @@ namespace OCPP.Core.Server
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(r => r.ConnectorId, preparingConnectorId)
                         .SetProperty(r => r.AwaitingPlug, (bool?)false)
+                        .SetProperty(r => r.AwaitingReplugAtUtc, (DateTime?)null)
                         .SetProperty(r => r.UpdatedAtUtc, nowUtc));
 
                 if (updated == 0)
@@ -1096,7 +1107,7 @@ namespace OCPP.Core.Server
             return claimedReservation;
         }
 
-        public void NotifyConnectorPreparing(string chargePointId, int connectorId)
+        public void NotifyConnectorPreparing(string chargePointId, int connectorId, ConnectorFaultSnapshot faultSnapshot = null)
         {
             if (string.IsNullOrWhiteSpace(chargePointId) || connectorId <= 0) return;
             if (!RequirePreparingBeforeRemoteStart()) return;
@@ -1109,6 +1120,15 @@ namespace OCPP.Core.Server
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var db = scope.ServiceProvider.GetRequiredService<OCPPCoreContext>();
+
+                    // A Preparing that carries a re-plug fault is not the plug-in the awaiting start waits for.
+                    var retryOptions = GetRemoteStartRetryOptions();
+                    if (retryOptions.Enabled && retryOptions.DeferStartOnReplugFault &&
+                        IsReplugFault(db, chargePointId, faultSnapshot, retryOptions))
+                    {
+                        _logger.LogInformation("NotifyConnectorPreparing => Re-plug fault, not starting cp={ChargePointId} connector={ConnectorId}", chargePointId, connectorId);
+                        return;
+                    }
 
                     var now = _utcNow();
                     var reservation = await TryClaimAwaitingPlugReservationAsync(db, chargePointId, connectorId, now);
@@ -3606,6 +3626,7 @@ namespace OCPP.Core.Server
             {
                 reservation.Status = PaymentReservationStatus.StartRequested;
                 reservation.RemoteStartAcceptedAtUtc = remoteStartResultAtUtc;
+                reservation.AwaitingReplugAtUtc = null;
                 dbContext.SaveChanges();
                 _logger.LogInformation("TryStartCharging => Remote start accepted reservation={ReservationId} caller={Caller}", reservation.ReservationId, caller);
                 return ("StartRequested", "Accepted");
