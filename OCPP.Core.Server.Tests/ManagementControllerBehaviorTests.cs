@@ -801,6 +801,33 @@ namespace OCPP.Core.Server.Tests
                 value != null && value.StartsWith("OCPP.PublicPaymentRecovery=", StringComparison.Ordinal));
         }
 
+        [Theory]
+        [InlineData(ChargePaymentReservationState.Authorized, false)]
+        [InlineData(ChargePaymentReservationState.StartRequested, false)]
+        [InlineData(ChargePaymentReservationState.Charging, false)]
+        [InlineData("Accepted", true)]
+        [InlineData(ChargePaymentReservationState.StartRejected, true)]
+        public async Task PaymentsSuccess_KeepsRecoveryCookieWhileTheReservationIsActive(string confirmStatus, bool expectCookieCleared)
+        {
+            Guid reservationId = Guid.Parse("5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a");
+            using var server = TestHttpServer.Start(_ =>
+                TestHttpResponse.Json($"{{\"status\":\"{confirmStatus}\",\"reason\":\"Accepted\"}}"));
+
+            using var context = CreateContext(Path.Combine(Path.GetTempPath(), $"payments-success-active-{Guid.NewGuid():N}.sqlite"));
+            var controller = CreatePaymentsController(context, new Dictionary<string, string?>
+            {
+                ["ServerApiUrl"] = server.BaseUri.ToString()
+            });
+
+            var result = await controller.Success(reservationId, null, "public");
+
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal(nameof(PaymentsController.Status), redirect.ActionName);
+            bool cleared = controller.Response.Headers.SetCookie.ToArray().Any(value =>
+                value != null && value.StartsWith("OCPP.PublicPaymentRecovery=", StringComparison.Ordinal));
+            Assert.Equal(expectCookieCleared, cleared);
+        }
+
         [Fact]
         public async Task PaymentsSuccess_ThrottledConfirm_ShowsOperatorResultWithServerMessage()
         {
@@ -829,9 +856,14 @@ namespace OCPP.Core.Server.Tests
 
         [Theory]
         [InlineData(ChargePaymentReservationState.Pending, false)]
-        [InlineData(ChargePaymentReservationState.Authorized, true)]
+        [InlineData(ChargePaymentReservationState.Authorized, false)]
+        [InlineData(ChargePaymentReservationState.StartRequested, false)]
+        [InlineData(ChargePaymentReservationState.Charging, false)]
+        [InlineData(ChargePaymentReservationState.WaitingForDisconnect, false)]
         [InlineData(ChargePaymentReservationState.Cancelled, true)]
-        public async Task PaymentsStatus_KeepsRecoveryCookieOnlyWhileThePaymentIsPending(string reservationStatus, bool expectCookieCleared)
+        [InlineData(ChargePaymentReservationState.StartTimeout, true)]
+        [InlineData(ChargePaymentReservationState.Completed, true)]
+        public async Task PaymentsStatus_KeepsRecoveryCookieWhileTheReservationIsPendingOrActive(string reservationStatus, bool expectCookieCleared)
         {
             Guid reservationId = Guid.Parse("58585858-5858-5858-5858-585858585858");
             TestHttpRequest? captured = null;

@@ -143,7 +143,7 @@ A skipped start answers with the reservation status and the reason; `Payments/Co
 
 ### Management payment pages
 
-- `/Payments/Success` with the throttled `Pending` answer sends public payers to the status page, which polls, instead of an error page. The recovery cookie is kept, and the status page keeps it too while the reservation is `PendingPayment`, so the start page can still resume or cancel the checkout. Operator returns show the server message on the result page.
+- `/Payments/Success` with the throttled `Pending` answer sends public payers to the status page, which polls, instead of an error page. The recovery cookie is kept, and the status page keeps it too while the reservation is `PendingPayment`, so the start page can still resume or cancel the checkout. Both also keep it while the reservation is active (`Authorized`, `StartRequested`, `Charging`, `WaitingForDisconnect`): the same browser opening the start page for that connector is redirected to the reservation's status page. A cookie for another connector, or a tampered or expired one, is ignored. Operator returns show the server message on the result page.
 - `/Payments/Cancel` shows "Payment cancelled." only when the server reports `cancellationApplied` (or `Cancelled`). Otherwise:
 
   - An active session (`Authorized`, `StartRequested`, `Charging` or `WaitingForDisconnect`) sends public payers to the status page. Operators see the status on the result page.
