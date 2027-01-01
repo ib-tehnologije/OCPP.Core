@@ -756,6 +756,8 @@ namespace OCPP.Core.Server.Payments.Providers.Saferpay
                 status = ErrorStatus(token, error, PaymentCheckoutState.Failed);
                 status.FailureCode = error.ErrorName;
                 status.FailureMessage = SanitizeProviderText(error.PayerMessage ?? error.ErrorMessage ?? error.ErrorName);
+                status.ProcessorResultCode = error.ProcessorResult;
+                status.ProcessorResultMessage = SanitizeProviderText(error.ProcessorMessage);
                 return true;
             }
 

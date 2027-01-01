@@ -501,6 +501,12 @@ namespace OCPP.Core.Database
                 entity.Property(e => e.FailureMessage)
                     .HasMaxLength(500);
 
+                entity.Property(e => e.ProcessorResultCode)
+                    .HasMaxLength(50);
+
+                entity.Property(e => e.ProcessorResultMessage)
+                    .HasMaxLength(500);
+
                 entity.Property(e => e.OcppIdTag)
                     .HasMaxLength(20);
 

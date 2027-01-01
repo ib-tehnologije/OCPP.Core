@@ -234,6 +234,14 @@ namespace OCPP.Core.Database.Migrations
                     b.Property<decimal>("PricePerKwh")
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("ProcessorResultCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ProcessorResultMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<DateTime?>("RemoteStartAcceptedAtUtc")
                         .HasColumnType("datetime2");
 

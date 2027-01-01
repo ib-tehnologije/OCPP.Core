@@ -498,6 +498,30 @@ namespace OCPP.Core.Server.Tests
             Assert.Equal(payerMessage ?? "Transaction declined by acquirer", status.FailureMessage);
             Assert.Equal(ReservationId, status.OwnerReservationId);
             Assert.Null(status.AuthorizationReference);
+            Assert.Null(status.ProcessorResultCode);
+            Assert.Null(status.ProcessorResultMessage);
+        }
+
+        [Fact]
+        public void GetCheckout_DeclineByAcquirer_KeepsProcessorResult()
+        {
+            var handler = new SaferpayRecordingHandler()
+                .Enqueue(SaferpayTestData.Error(
+                    HttpStatusCode.PaymentRequired,
+                    "TRANSACTION_DECLINED",
+                    errorMessage: "Transaction declined by acquirer",
+                    orderId: ReservationId.ToString("D"),
+                    processorResult: "33",
+                    processorMessage: "Card expired"));
+            var gateway = SaferpayTestData.Gateway(handler);
+
+            var status = gateway.GetCheckout(SaferpayTestData.Token);
+
+            Assert.Equal(PaymentCheckoutState.Failed, status.State);
+            Assert.Equal("TRANSACTION_DECLINED", status.FailureCode);
+            Assert.Equal("Transaction declined by acquirer", status.FailureMessage);
+            Assert.Equal("33", status.ProcessorResultCode);
+            Assert.Equal("Card expired", status.ProcessorResultMessage);
         }
 
         [Theory]

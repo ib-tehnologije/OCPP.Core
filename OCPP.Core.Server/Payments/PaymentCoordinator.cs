@@ -993,6 +993,8 @@ namespace OCPP.Core.Server.Payments
             reservation.LastError = message;
             reservation.FailureCode = Truncate(SanitizeProviderError(checkout?.FailureCode, gateway), 100);
             reservation.FailureMessage = message;
+            reservation.ProcessorResultCode = Truncate(SanitizeProviderError(checkout?.ProcessorResultCode, gateway), 50);
+            reservation.ProcessorResultMessage = SanitizeProviderError(checkout?.ProcessorResultMessage, gateway);
             reservation.UpdatedAtUtc = _utcNow();
         }
 
@@ -3797,7 +3799,9 @@ namespace OCPP.Core.Server.Payments
                         new PaymentCheckoutStatus
                         {
                             FailureCode = checkout.FailureCode,
-                            FailureMessage = checkout.FailureMessage ?? authorization.FailureMessage
+                            FailureMessage = checkout.FailureMessage ?? authorization.FailureMessage,
+                            ProcessorResultCode = checkout.ProcessorResultCode,
+                            ProcessorResultMessage = checkout.ProcessorResultMessage
                         });
                     transitionAttempted = true;
                     transitionLost = !TryCommitReservationTransition(dbContext, reservation, PaymentReservationStatus.Pending);
@@ -4095,6 +4099,8 @@ namespace OCPP.Core.Server.Payments
             reservation.LastError = null;
             reservation.FailureCode = null;
             reservation.FailureMessage = null;
+            reservation.ProcessorResultCode = null;
+            reservation.ProcessorResultMessage = null;
         }
 
         private static void EnsureChargeTagExists(OCPPCoreContext dbContext, string tagId)

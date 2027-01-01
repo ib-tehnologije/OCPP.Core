@@ -192,6 +192,41 @@ namespace OCPP.Core.Server.Tests
             Assert.Contains("[redacted-email]", reservation.LastError);
             Assert.Equal(reservation.LastError, reservation.FailureMessage);
             Assert.Equal(reservation.LastError, result.Error);
+            Assert.Null(reservation.ProcessorResultCode);
+            Assert.Null(reservation.ProcessorResultMessage);
+        }
+
+        [Fact]
+        public void FakeGateway_ConfirmFailedCheckoutStoresProcessorResultWithoutShowingItToThePayer()
+        {
+            using var context = CreateContext();
+            var reservation = AddPendingReservation(context, FakeProvider, "fake_token_declined");
+            var fake = new FakePaymentGateway
+            {
+                CheckoutStatus = new PaymentCheckoutStatus
+                {
+                    SessionReference = "fake_token_declined",
+                    State = PaymentCheckoutState.Failed,
+                    RawStatus = "TRANSACTION_DECLINED",
+                    FailureCode = "TRANSACTION_DECLINED",
+                    FailureMessage = "Transaction declined by acquirer",
+                    ProcessorResultCode = "51",
+                    ProcessorResultMessage = "Insufficient funds for payer@example.com",
+                    OwnerReservationId = reservation.ReservationId
+                }
+            };
+            var coordinator = CreateCoordinator(fake);
+
+            var result = coordinator.ConfirmReservation(context, reservation.ReservationId, "");
+
+            Assert.Equal(PaymentReservationStatus.Failed, result.Status);
+            context.ChangeTracker.Clear();
+            var stored = context.ChargePaymentReservations.Single(r => r.ReservationId == reservation.ReservationId);
+            Assert.Equal("TRANSACTION_DECLINED", stored.FailureCode);
+            Assert.Equal("Transaction declined by acquirer", stored.FailureMessage);
+            Assert.Equal("51", stored.ProcessorResultCode);
+            Assert.Equal("Insufficient funds for [redacted-email]", stored.ProcessorResultMessage);
+            Assert.Equal("Transaction declined by acquirer", result.Error);
         }
 
         [Fact]

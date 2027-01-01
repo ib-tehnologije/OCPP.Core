@@ -211,7 +211,7 @@ Shared behavior:
 - **Payer e-mail.** Authorization, completion and idle-fee e-mails go to the e-mail the provider reports (Stripe can be asked again later), then the persisted `PayerEmail`, then the R1 invoice e-mail (`InvoiceBuyerEmail`).
 - **Acknowledge, then start.** The server answers a webhook or notification before it starts charging, so a slow charger never delays the PSP's acknowledgement.
 - **Fail closed.** A reservation is never processed through a provider other than the one recorded on it. A transient provider failure in a webhook answers `503`, and a database failure while a Saferpay notification is processed answers `500`, so the PSP retries.
-- **Sanitized errors.** Provider error texts are sanitized before they are stored or shown. Saferpay declines are stored with the Saferpay error name as the failure code. Payers see a provider error status such as `StripeError` or `SaferpayError`.
+- **Sanitized errors.** Provider error texts are sanitized before they are stored or shown. Saferpay declines are stored with the Saferpay error name as the failure code. When Saferpay also returns the result of the acquirer or card processor (for example `51`, insufficient funds), it is stored in `ProcessorResultCode` and `ProcessorResultMessage` on the reservation for support; the status API and the public pages do not return it. Payers see a provider error status such as `StripeError` or `SaferpayError`.
 
 ### Night energy tariff
 

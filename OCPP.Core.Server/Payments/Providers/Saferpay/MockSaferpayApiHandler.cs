@@ -211,7 +211,7 @@ namespace OCPP.Core.Server.Payments.Providers.Saferpay
                 switch (outcome)
                 {
                     case SaferpayOptions.MockOutcomeDeclined:
-                        return Error(HttpStatusCode.PaymentRequired, specVersion, requestId, "TRANSACTION_DECLINED", "Transaction declined by the Saferpay mock", orderId: orderId, payerMessage: "Card declined (mock)");
+                        return Error(HttpStatusCode.PaymentRequired, specVersion, requestId, "TRANSACTION_DECLINED", "Transaction declined by the Saferpay mock", orderId: orderId, payerMessage: "Card declined (mock)", processorResult: "51", processorMessage: "Insufficient funds (mock)");
                     case SaferpayOptions.MockOutcomeAborted:
                         return Error(HttpStatusCode.PaymentRequired, specVersion, requestId, "TRANSACTION_ABORTED", "Transaction aborted by the payer", orderId: orderId);
                     case SaferpayOptions.MockOutcomeInProgress:
@@ -564,7 +564,9 @@ namespace OCPP.Core.Server.Payments.Providers.Saferpay
             string errorDetail = null,
             string transactionId = null,
             string orderId = null,
-            string payerMessage = null)
+            string payerMessage = null,
+            string processorResult = null,
+            string processorMessage = null)
         {
             var body = new JObject
             {
@@ -592,6 +594,13 @@ namespace OCPP.Core.Server.Payments.Providers.Saferpay
             if (payerMessage != null)
             {
                 body["PayerMessage"] = payerMessage;
+            }
+
+            if (processorResult != null)
+            {
+                body["ProcessorName"] = "Saferpay Mock";
+                body["ProcessorResult"] = processorResult;
+                body["ProcessorMessage"] = processorMessage;
             }
 
             return Json(statusCode, body);
