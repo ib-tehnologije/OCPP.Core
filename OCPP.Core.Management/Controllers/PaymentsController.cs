@@ -416,6 +416,47 @@ namespace OCPP.Core.Management.Controllers
 
         [HttpPost]
         [AllowAnonymous]
+        public async Task<IActionResult> ConfirmStart([FromBody] ConfirmStartPayload request)
+        {
+            if (request == null || request.ReservationId == Guid.Empty)
+            {
+                Response.StatusCode = (int)System.Net.HttpStatusCode.BadRequest;
+                return Content("{\"status\":\"Error\",\"message\":\"reservationId required\"}", "application/json");
+            }
+
+            var startResult = await PostAsync("Payments/ConfirmStart", new
+            {
+                reservationId = request.ReservationId
+            });
+
+            if (startResult.Success)
+            {
+                if (!IsJsonObjectPayload(startResult.Payload))
+                {
+                    Response.StatusCode = (int)System.Net.HttpStatusCode.BadGateway;
+                    return Content("{\"status\":\"Error\",\"message\":\"Unexpected upstream start response.\"}", "application/json");
+                }
+
+                return Content(startResult.Payload ?? "{}", "application/json");
+            }
+
+            if (IsJsonObjectPayload(startResult.Payload))
+            {
+                Response.StatusCode = ExtractStatus(startResult.Payload) == "NotFound"
+                    ? (int)System.Net.HttpStatusCode.NotFound
+                    : (int)System.Net.HttpStatusCode.BadGateway;
+                return Content(startResult.Payload, "application/json");
+            }
+
+            Response.StatusCode = (int)System.Net.HttpStatusCode.BadGateway;
+            var safeMessage = string.IsNullOrWhiteSpace(startResult.ErrorMessage)
+                ? "Upstream start unavailable."
+                : startResult.ErrorMessage;
+            return Content($"{{\"status\":\"Error\",\"message\":\"{safeMessage}\"}}", "application/json");
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
         public async Task<IActionResult> RequestR1Invoice([FromBody] R1InvoicePayload request)
         {
             if (request == null || request.ReservationId == Guid.Empty)
@@ -781,6 +822,11 @@ namespace OCPP.Core.Management.Controllers
         {
             public Guid ReservationId { get; set; }
             public string Reason { get; set; }
+        }
+
+        public class ConfirmStartPayload
+        {
+            public Guid ReservationId { get; set; }
         }
 
         public class StopPayload

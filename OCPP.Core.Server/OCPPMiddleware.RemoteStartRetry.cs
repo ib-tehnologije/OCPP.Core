@@ -77,6 +77,12 @@ namespace OCPP.Core.Server
                 bool replugFault = IsReplugFault(dbContext, chargePointId, faultSnapshot, options);
                 MarkAwaitingReplug(dbContext, chargePointId, connectorId, rawStatus, faultSnapshot, replugFault);
 
+                if (IsStatus(rawStatus, OcppConnectorStatus.Available))
+                {
+                    // Recorded before any start is triggered: the re-plug is judged against this time.
+                    UpdateReplugWait(dbContext, chargePointId, connectorId, unplugged: true, options);
+                }
+
                 bool preparing = IsStatus(rawStatus, OcppConnectorStatus.Preparing);
                 if (!options.Enabled || !preparing)
                 {
@@ -94,6 +100,7 @@ namespace OCPP.Core.Server
                     return;
                 }
 
+                UpdateReplugWait(dbContext, chargePointId, connectorId, unplugged: false, options);
                 StartRetryInBackground(chargePointId, connectorId);
             }
             catch (Exception ex)
@@ -198,6 +205,147 @@ namespace OCPP.Core.Server
                     description ?? "(none)",
                     committed ? newDeadline : reservation.StartDeadlineAtUtc);
             }
+        }
+
+        /// <summary>
+        /// Keeps the re-plug wait of a connector's reservations current: records when the cable was unplugged (the first
+        /// time only, so a later plug-in by someone else cannot restart the automatic window) and, when a cable is back
+        /// but the payer has to confirm, keeps the start deadline far enough ahead to do so.
+        /// </summary>
+        private void UpdateReplugWait(OCPPCoreContext dbContext, string chargePointId, int connectorId, bool unplugged, RemoteStartRetryOptions options)
+        {
+            DateTime now = _utcNow();
+            var flow = GetPaymentFlowOptions();
+            var candidates = dbContext.ChargePaymentReservations
+                .Where(r =>
+                    r.ChargePointId == chargePointId &&
+                    r.ConnectorId == connectorId &&
+                    (r.Status == PaymentReservationStatus.StartRequested ||
+                     (r.Status == PaymentReservationStatus.Authorized && r.AwaitingPlug == true)) &&
+                    r.AwaitingReplugAtUtc != null &&
+                    r.TransactionId == null &&
+                    (r.StartDeadlineAtUtc == null || r.StartDeadlineAtUtc > now))
+                .ToList();
+
+            foreach (var reservation in candidates)
+            {
+                var entry = dbContext.Entry(reservation);
+                entry.Reload();
+                if (entry.State == EntityState.Detached || !reservation.AwaitingReplugAtUtc.HasValue || reservation.TransactionId.HasValue)
+                {
+                    continue;
+                }
+
+                bool firstUnplug = unplugged && !reservation.ReplugUnpluggedAtUtc.HasValue;
+                bool askPayer = !unplugged && ReplugStartPolicy.NeedsConfirmation(reservation, now, options);
+                if (!firstUnplug && !askPayer) continue;
+
+                string observedStatus = reservation.Status;
+                DateTime? observedAwaiting = reservation.AwaitingReplugAtUtc;
+                DateTime? observedUnplugged = reservation.ReplugUnpluggedAtUtc;
+                DateTime? observedDeadline = reservation.StartDeadlineAtUtc;
+
+                if (firstUnplug) reservation.ReplugUnpluggedAtUtc = now;
+                if (options.Enabled && observedDeadline.HasValue)
+                {
+                    reservation.StartDeadlineAtUtc = RemoteStartDeadline.Extend(
+                        observedDeadline.Value,
+                        now,
+                        TimeSpan.FromMinutes(Math.Max(0, options.ReplugGraceMinutes)),
+                        reservation.AuthorizedAtUtc,
+                        TimeSpan.FromMinutes(Math.Max(1, flow.StartWindowMinutes)),
+                        TimeSpan.FromMinutes(Math.Max(0, options.MaxExtensionMinutes)));
+                }
+
+                if (!firstUnplug && reservation.StartDeadlineAtUtc == observedDeadline) continue;
+                reservation.UpdatedAtUtc = now;
+
+                bool committed = PaymentCoordinator.TryCommitReservationTransition(
+                    dbContext,
+                    reservation,
+                    observedStatus,
+                    row => row.TransactionId == null &&
+                           row.AwaitingReplugAtUtc == observedAwaiting &&
+                           row.ReplugUnpluggedAtUtc == observedUnplugged &&
+                           row.StartDeadlineAtUtc == observedDeadline);
+
+                _logger.LogInformation(
+                    "RemoteStartRetry => {Change} reservation={ReservationId} cp={ChargePointId} connector={ConnectorId} stored={Stored}",
+                    firstUnplug ? "Cable unplugged" : "Cable back, waiting for the payer to confirm",
+                    reservation.ReservationId,
+                    chargePointId,
+                    connectorId,
+                    committed);
+            }
+        }
+
+        /// <summary>True when a cable is plugged in on an online charge point and no re-plug fault is shown.</summary>
+        private bool IsConnectorReadyForConfirmedStart(OCPPCoreContext dbContext, ChargePaymentReservation reservation, RemoteStartRetryOptions options)
+        {
+            return _chargePointStatusDict.TryGetValue(reservation.ChargePointId, out var cpStatus) &&
+                   cpStatus?.WebSocket != null &&
+                   cpStatus.WebSocket.State == WebSocketState.Open &&
+                   IsConnectorPreparing(dbContext, reservation, cpStatus) &&
+                   !HasLiveReplugFault(dbContext, reservation.ChargePointId, reservation.ConnectorId, options);
+        }
+
+        /// <summary>True when the status page should show the payer the "is this your vehicle" confirmation now.</summary>
+        private bool IsStartConfirmationNeeded(OCPPCoreContext dbContext, ChargePaymentReservation reservation, RemoteStartRetryOptions options)
+        {
+            return options.Enabled &&
+                   ReplugStartPolicy.NeedsConfirmation(reservation, _utcNow(), options) &&
+                   IsConnectorReadyForConfirmedStart(dbContext, reservation, options);
+        }
+
+        /// <summary>
+        /// Starts a reservation that waits for a re-plug because the payer confirmed on the status page that the
+        /// connected vehicle is theirs. Uses the same claims as the automatic paths, so repeated taps send one start.
+        /// </summary>
+        internal async Task<(string Status, string Reason)> ConfirmReplugStartAsync(OCPPCoreContext dbContext, Guid reservationId)
+        {
+            var reservation = await LoadFreshReservationAsync(dbContext, reservationId);
+            if (reservation == null) return ("NotFound", "NoReservation");
+
+            bool authorized = string.Equals(reservation.Status, PaymentReservationStatus.Authorized, StringComparison.OrdinalIgnoreCase);
+            bool startRequested = string.Equals(reservation.Status, PaymentReservationStatus.StartRequested, StringComparison.OrdinalIgnoreCase);
+            DateTime now = _utcNow();
+            if (reservation.TransactionId.HasValue || (!authorized && !startRequested))
+            {
+                return ("NotStarted", reservation.TransactionId.HasValue ? "AlreadyAdvanced" : "NotWaiting");
+            }
+
+            var options = GetRemoteStartRetryOptions();
+            if (!options.Enabled) return ("NotStarted", "Disabled");
+            if (!reservation.AwaitingReplugAtUtc.HasValue)
+            {
+                return ("NotStarted", startRequested ? "AlreadyRequested" : "NotWaiting");
+            }
+
+            if (reservation.StartDeadlineAtUtc.HasValue && reservation.StartDeadlineAtUtc.Value <= now)
+            {
+                return ("NotStarted", "Expired");
+            }
+
+            if (!IsConnectorReadyForConfirmedStart(dbContext, reservation, options))
+            {
+                return ("NotStarted", "NotReady");
+            }
+
+            string reason;
+            if (startRequested)
+            {
+                reason = await TryRetryRemoteStartAsync(reservation.ChargePointId, reservation.ConnectorId, "PayerConfirmed", reservationId);
+            }
+            else
+            {
+                if (reservation.AwaitingPlug != true) return ("NotStarted", "NotWaiting");
+                var claimed = await ClaimAwaitingPlugReservationAsync(dbContext, reservation, reservation.ConnectorId, now, autoReassigned: false);
+                if (claimed == null) return ("NotStarted", "StartInProgress");
+                reason = (await TryStartChargingAsync(dbContext, claimed, "PayerConfirmed")).Reason;
+            }
+
+            _logger.LogInformation("RemoteStartRetry => Payer confirmed the start reservation={ReservationId} result={Result}", reservationId, reason);
+            return (string.Equals(reason, "Accepted", StringComparison.OrdinalIgnoreCase) ? "Accepted" : "NotStarted", reason);
         }
 
         /// <summary>
@@ -344,9 +492,10 @@ namespace OCPP.Core.Server
         /// Re-sends the remote start of a reservation whose accepted start the charger ignored (see
         /// <see cref="MarkAwaitingReplug"/>) after the cable was plugged back in. Works on the same connector only.
         /// A rejected or unanswered retry never ends the reservation or cancels its hold; the start deadline decides.
-        /// Returns a short reason for logs and tests.
+        /// Without <paramref name="confirmedReservationId"/> (the payer's confirmation) only a quick re-plug is re-sent,
+        /// see <see cref="ReplugStartPolicy"/>. Returns a short reason for logs and tests.
         /// </summary>
-        internal async Task<string> TryRetryRemoteStartAsync(string chargePointId, int connectorId, string trigger)
+        internal async Task<string> TryRetryRemoteStartAsync(string chargePointId, int connectorId, string trigger, Guid? confirmedReservationId = null)
         {
             var options = GetRemoteStartRetryOptions();
             if (!options.Enabled) return "Disabled";
@@ -365,10 +514,17 @@ namespace OCPP.Core.Server
                     r.TransactionId == null &&
                     r.AwaitingReplugAtUtc != null &&
                     r.RemoteStartRetryCount < maxRetries &&
-                    r.StartDeadlineAtUtc > now)
+                    r.StartDeadlineAtUtc > now &&
+                    (confirmedReservationId == null || r.ReservationId == confirmedReservationId))
                 .OrderByDescending(r => r.CreatedAtUtc)
                 .FirstOrDefaultAsync();
             if (candidate == null) return "NoCandidate";
+
+            if (!confirmedReservationId.HasValue && !ReplugStartPolicy.MayStartAutomatically(candidate, now, options))
+            {
+                _logger.LogInformation("RemoteStartRetry => Not a quick re-plug, the payer has to confirm reservation={ReservationId} unpluggedAt={UnpluggedAt:u}", candidate.ReservationId, candidate.ReplugUnpluggedAtUtc);
+                return "ConfirmationRequired";
+            }
 
             if (candidate.RemoteStartSentAtUtc.HasValue &&
                 candidate.RemoteStartSentAtUtc.Value > now.AddSeconds(-Math.Max(0, options.MinIntervalSeconds)))
@@ -425,7 +581,9 @@ namespace OCPP.Core.Server
             int observedCount = reservation.RemoteStartRetryCount;
             string fault = reservation.LastConnectorFault;
             reservation.RemoteStartRetryCount = observedCount + 1;
+            DateTime? observedUnplugged = reservation.ReplugUnpluggedAtUtc;
             reservation.AwaitingReplugAtUtc = null;
+            reservation.ReplugUnpluggedAtUtc = null;
             reservation.RemoteStartSentAtUtc = now;
             reservation.StartDeadlineAtUtc = RemoteStartDeadline.Extend(
                 reservation.StartDeadlineAtUtc ?? now,
@@ -444,7 +602,8 @@ namespace OCPP.Core.Server
                     row => row.RemoteStartRetryCount == observedCount &&
                            row.TransactionId == null &&
                            row.StartDeadlineAtUtc > now &&
-                           row.AwaitingReplugAtUtc != null))
+                           row.AwaitingReplugAtUtc != null &&
+                           row.ReplugUnpluggedAtUtc == observedUnplugged))
             {
                 _logger.LogInformation("RemoteStartRetry => Claim lost reservation={ReservationId} status={Status}", reservation.ReservationId, reservation.Status);
                 return "ClaimLost";

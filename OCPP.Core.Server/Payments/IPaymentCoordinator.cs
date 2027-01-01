@@ -176,6 +176,11 @@ namespace OCPP.Core.Server.Payments
         public Guid ReservationId { get; set; }
     }
 
+    public class PaymentConfirmStartRequest
+    {
+        public Guid ReservationId { get; set; }
+    }
+
     public class PaymentConfirmationResult
     {
         public bool Success { get; set; }

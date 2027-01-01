@@ -63,6 +63,18 @@ namespace OCPP.Core.Server.Tests
         {
             Assert.False(ConnectorFaultClassifier.IsReplugFault("OtherError", "304", "Cable connected without tag", "OtherVendor", DefaultRules));
             Assert.False(ConnectorFaultClassifier.IsReplugFault("OtherError", "304", null, null, DefaultRules));
+            Assert.False(ConnectorFaultClassifier.IsReplugFault("OtherError", "304", null, "AlfenClone", DefaultRules));
+        }
+
+        [Theory]
+        [InlineData("Alfen")]
+        [InlineData("alfen")]
+        [InlineData("Alfen BV")]
+        [InlineData(" Alfen B.V. ")]
+        public void Classifier_VendorMayContinueAfterTheRuleVendor(string vendor)
+        {
+            Assert.True(ConnectorFaultClassifier.IsReplugFault("OtherError", "304", null, vendor, DefaultRules));
+            Assert.True(ConnectorFaultClassifier.IsReplugFault("OtherError", null, "Cable connected without tag remove cable retry", vendor, DefaultRules));
         }
 
         [Fact]
@@ -215,6 +227,44 @@ namespace OCPP.Core.Server.Tests
             // live re-plug fault, not marked yet
             Assert.Equal("replug_cable", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.StartRequested), true, On));
             Assert.Equal("starting", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.StartRequested, retries: 2), true, On));
+        }
+
+        [Fact]
+        public void Hint_AsksForTheConfirmationOnlyWhileItCanStillStart()
+        {
+            Assert.Equal("confirm_start", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.StartRequested, replug: true, retries: 1), false, On, true));
+            Assert.Equal("confirm_start", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.Authorized, awaitingPlug: true, replug: true), false, On, true));
+            Assert.Equal("start_stalled", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.StartRequested, replug: true, retries: 2), false, On, true));
+            Assert.Equal("starting", PublicStartHintResolver.Resolve(Reservation(PaymentReservationStatus.StartRequested, replug: true), false, Off, true));
+        }
+
+        [Fact]
+        public void ReplugPolicy_OnlyAQuickSeenReplugStartsAutomatically()
+        {
+            var now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+            ChargePaymentReservation Waiting(int? unpluggedSecondsAgo) => new ChargePaymentReservation
+            {
+                Status = PaymentReservationStatus.StartRequested,
+                AwaitingReplugAtUtc = now.AddMinutes(-3),
+                ReplugUnpluggedAtUtc = unpluggedSecondsAgo.HasValue ? now.AddSeconds(-unpluggedSecondsAgo.Value) : (DateTime?)null
+            };
+
+            Assert.Equal(60, On.ReplugAutoStartSeconds);
+            Assert.True(ReplugStartPolicy.MayStartAutomatically(Waiting(60), now, On));
+            Assert.False(ReplugStartPolicy.MayStartAutomatically(Waiting(61), now, On));
+            Assert.False(ReplugStartPolicy.MayStartAutomatically(Waiting(null), now, On));
+            Assert.False(ReplugStartPolicy.MayStartAutomatically(Waiting(0), now, new RemoteStartRetryOptions { Enabled = true, ReplugAutoStartSeconds = 0 }));
+
+            // Not waiting for a re-plug, or the feature is off: unchanged.
+            Assert.True(ReplugStartPolicy.MayStartAutomatically(new ChargePaymentReservation(), now, On));
+            Assert.True(ReplugStartPolicy.MayStartAutomatically(Waiting(500), now, Off));
+
+            // After a failed re-send the cable has to be unplugged first; confirming again would change nothing.
+            var failed = Waiting(null);
+            failed.RemoteStartResult = "Retry:Rejected";
+            Assert.False(ReplugStartPolicy.NeedsConfirmation(failed, now, On));
+            failed.ReplugUnpluggedAtUtc = now.AddMinutes(-2);
+            Assert.True(ReplugStartPolicy.NeedsConfirmation(failed, now, On));
         }
 
         // ---- marking through StatusNotification --------------------------------------------------------------

@@ -5,19 +5,21 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
 {
     /// <summary>
     /// Picks the hint the public status page shows while a paid start is under way.
-    /// Values: <c>plug_cable</c>, <c>replug_cable</c>, <c>starting</c>, <c>start_stalled</c>, or null for no hint.
+    /// Values: <c>plug_cable</c>, <c>replug_cable</c>, <c>confirm_start</c>, <c>starting</c>, <c>start_stalled</c>, or null for no hint.
     /// </summary>
     public static class PublicStartHintResolver
     {
         public const string PlugCable = "plug_cable";
         public const string ReplugCable = "replug_cable";
+        public const string ConfirmStart = "confirm_start";
         public const string Starting = "starting";
         public const string StartStalled = "start_stalled";
 
         /// <param name="reservation">The reservation to describe.</param>
         /// <param name="liveReplugFault">True while the connector's last status notification is a re-plug fault.</param>
         /// <param name="options">Retry options; the re-plug request is only shown while retrying is enabled.</param>
-        public static string Resolve(ChargePaymentReservation reservation, bool liveReplugFault, RemoteStartRetryOptions options)
+        /// <param name="confirmationNeeded">True when a cable is plugged in again but the payer has to confirm the start (see <see cref="ReplugStartPolicy"/>).</param>
+        public static string Resolve(ChargePaymentReservation reservation, bool liveReplugFault, RemoteStartRetryOptions options, bool confirmationNeeded = false)
         {
             if (reservation == null) return null;
             if (reservation.TransactionId.HasValue) return null;
@@ -32,13 +34,14 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
 
             if (authorized)
             {
-                if (awaitingReplug && enabled) return ReplugCable;
+                if (awaitingReplug && enabled) return confirmationNeeded ? ConfirmStart : ReplugCable;
                 return reservation.AwaitingPlug == true ? PlugCable : null;
             }
 
             if (awaitingReplug && enabled)
             {
-                return retriesRemain ? ReplugCable : StartStalled;
+                if (!retriesRemain) return StartStalled;
+                return confirmationNeeded ? ConfirmStart : ReplugCable;
             }
 
             if (liveReplugFault && retriesRemain) return ReplugCable;

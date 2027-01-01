@@ -249,6 +249,9 @@ namespace OCPP.Core.Database.Migrations
                     b.Property<DateTime?>("RemoteStartSentAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("ReplugUnpluggedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("StartDeadlineAtUtc")
                         .HasColumnType("datetime2");
 

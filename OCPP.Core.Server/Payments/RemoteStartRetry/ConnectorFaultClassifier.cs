@@ -27,8 +27,7 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
                 bool hasInfo = !string.IsNullOrWhiteSpace(rule.InfoContains);
                 if (!hasCode && !hasInfo) continue; // a rule without a fault criterion never matches
 
-                if (hasVendor &&
-                    !string.Equals(rule.Vendor.Trim(), vendor?.Trim(), StringComparison.OrdinalIgnoreCase))
+                if (hasVendor && !VendorMatches(rule.Vendor.Trim(), vendor?.Trim()))
                 {
                     continue;
                 }
@@ -49,6 +48,16 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Same vendor name, or a name that continues after a word boundary: charge points report their vendor with
+        /// or without the legal form ("Alfen", "Alfen BV").
+        /// </summary>
+        private static bool VendorMatches(string ruleVendor, string vendor)
+        {
+            if (string.IsNullOrEmpty(vendor) || !vendor.StartsWith(ruleVendor, StringComparison.OrdinalIgnoreCase)) return false;
+            return vendor.Length == ruleVendor.Length || !char.IsLetterOrDigit(vendor[ruleVendor.Length]);
         }
 
         /// <summary>

@@ -825,6 +825,11 @@ namespace OCPP.Core.Server
                     return DeferStartForReplug(dbContext, reservation, retryOptions, caller);
                 }
 
+                if (ready && !ReplugStartPolicy.MayStartAutomatically(reservation, _utcNow(), retryOptions))
+                {
+                    return (reservation.Status ?? PaymentReservationStatus.Authorized, "AwaitingConfirmation");
+                }
+
                 if (!ready)
                 {
                     // Only show "plug cable" when the connector is otherwise available.
@@ -874,6 +879,7 @@ namespace OCPP.Core.Server
             // Cable is detected (Preparing) OR we don't require it.
             reservation.AwaitingPlug = false;
             reservation.AwaitingReplugAtUtc = null;
+            reservation.ReplugUnpluggedAtUtc = null;
             reservation.UpdatedAtUtc = _utcNow();
             dbContext.SaveChanges();
             return await TryStartChargingAsync(dbContext, reservation, caller);
@@ -929,11 +935,19 @@ namespace OCPP.Core.Server
             if (reservation.AwaitingPlug == true)
             {
                 _chargePointStatusDict.TryGetValue(reservation.ChargePointId, out var cpStatus);
+                var retryOptions = GetRemoteStartRetryOptions();
                 if (RequirePreparingBeforeRemoteStart() &&
-                    !IsConnectorReadyForStart(dbContext, reservation, cpStatus, GetRemoteStartRetryOptions()))
+                    !IsConnectorReadyForStart(dbContext, reservation, cpStatus, retryOptions))
                 {
                     // The Preparing status notification starts it when the cable is plugged in (again, after a re-plug fault).
                     return (reservation.Status, IsConnectorPreparing(dbContext, reservation, cpStatus) ? "AwaitingReplug" : "AwaitingPlug");
+                }
+
+                if (!ReplugStartPolicy.MayStartAutomatically(reservation, nowUtc, retryOptions))
+                {
+                    // Opening or refreshing a page, or a provider notification, is not the payer's confirmation that the
+                    // connected vehicle is theirs (see ConfirmReplugStartAsync).
+                    return (reservation.Status, "AwaitingConfirmation");
                 }
 
                 // The cable is already in (the Preparing trigger may have run before AwaitingPlug was saved). Claim the
@@ -986,9 +1000,20 @@ namespace OCPP.Core.Server
                 return null;
             }
 
+            var retryOptions = GetRemoteStartRetryOptions();
             var directCandidate = candidates.FirstOrDefault(r => r.ConnectorId == preparingConnectorId);
             if (directCandidate != null)
             {
+                if (!ReplugStartPolicy.MayStartAutomatically(directCandidate, nowUtc, retryOptions))
+                {
+                    _logger.LogInformation(
+                        "NotifyConnectorPreparing => Not a quick re-plug, the payer has to confirm reservation={ReservationId} cp={ChargePointId} connector={ConnectorId}",
+                        directCandidate.ReservationId,
+                        chargePointId,
+                        preparingConnectorId);
+                    return null;
+                }
+
                 return await ClaimAwaitingPlugReservationAsync(
                     dbContext,
                     directCandidate,
@@ -1008,6 +1033,17 @@ namespace OCPP.Core.Server
                     chargePointId,
                     preparingConnectorId,
                     mismatchedCandidates.Count);
+                return null;
+            }
+
+            if (retryOptions.Enabled && mismatchedCandidates[0].AwaitingReplugAtUtc.HasValue)
+            {
+                // It waits for its own cable to be plugged in again; a cable on another connector is not that.
+                _logger.LogInformation(
+                    "NotifyConnectorPreparing => Skipping auto-remap of a reservation that waits for a re-plug reservation={ReservationId} cp={ChargePointId} toConnector={ToConnectorId}",
+                    mismatchedCandidates[0].ReservationId,
+                    chargePointId,
+                    preparingConnectorId);
                 return null;
             }
 
@@ -1052,6 +1088,8 @@ namespace OCPP.Core.Server
             }
 
             int originalConnectorId = reservation.ConnectorId;
+            DateTime? observedAwaitingReplug = reservation.AwaitingReplugAtUtc;
+            DateTime? observedUnplugged = reservation.ReplugUnpluggedAtUtc;
             var remoteStartWindowStart = nowUtc.AddMilliseconds(-TimoutWaitForCharger);
 
             try
@@ -1061,11 +1099,15 @@ namespace OCPP.Core.Server
                         r.ReservationId == reservation.ReservationId &&
                         r.Status == PaymentReservationStatus.Authorized &&
                         r.AwaitingPlug == true &&
+                        // The caller judged the re-plug on these values; a change in between needs a new decision.
+                        r.AwaitingReplugAtUtc == observedAwaitingReplug &&
+                        r.ReplugUnpluggedAtUtc == observedUnplugged &&
                         (!r.RemoteStartSentAtUtc.HasValue || r.RemoteStartSentAtUtc <= remoteStartWindowStart))
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(r => r.ConnectorId, preparingConnectorId)
                         .SetProperty(r => r.AwaitingPlug, (bool?)false)
                         .SetProperty(r => r.AwaitingReplugAtUtc, (DateTime?)null)
+                        .SetProperty(r => r.ReplugUnpluggedAtUtc, (DateTime?)null)
                         .SetProperty(r => r.UpdatedAtUtc, nowUtc));
 
                 if (updated == 0)
@@ -2333,6 +2375,10 @@ namespace OCPP.Core.Server
             {
                 await HandlePaymentStopAsync(context, dbContext);
             }
+            else if (string.Equals(action, "ConfirmStart", StringComparison.OrdinalIgnoreCase))
+            {
+                await HandlePaymentConfirmStartAsync(context, dbContext);
+            }
             else if (string.Equals(action, "RequestR1", StringComparison.OrdinalIgnoreCase))
             {
                 await HandlePaymentRequestR1Async(context, dbContext);
@@ -2663,6 +2709,43 @@ namespace OCPP.Core.Server
                 cancellationApplied,
                 // Why the reservation was not cancelled, for example a payment captured at checkout that needs a refund.
                 message = cancellationApplied ? null : updatedReservation?.FailureMessage
+            }));
+        }
+
+        /// <summary>The payer confirms that the vehicle plugged in again is theirs, see <see cref="ConfirmReplugStartAsync"/>.</summary>
+        private async Task HandlePaymentConfirmStartAsync(HttpContext context, OCPPCoreContext dbContext)
+        {
+            if (!HttpMethods.IsPost(context.Request.Method))
+            {
+                context.Response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                return;
+            }
+
+            PaymentConfirmStartRequest request = null;
+            try
+            {
+                string body = await ReadRequestBodyAsync(context);
+                request = JsonConvert.DeserializeObject<PaymentConfirmStartRequest>(body);
+            }
+            catch (Exception exp)
+            {
+                _logger.LogError(exp, "Payments/ConfirmStart => Invalid request payload");
+            }
+
+            if (request == null || request.ReservationId == Guid.Empty)
+            {
+                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                return;
+            }
+
+            var (status, reason) = await ConfirmReplugStartAsync(dbContext, request.ReservationId);
+            context.Response.StatusCode = (int)(status == "NotFound" ? HttpStatusCode.NotFound : HttpStatusCode.OK);
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(JsonConvert.SerializeObject(new
+            {
+                status,
+                reason,
+                reservationId = request.ReservationId
             }));
         }
 
@@ -3028,7 +3111,11 @@ namespace OCPP.Core.Server
             var retryOptions = GetRemoteStartRetryOptions();
             bool liveReplugFault = string.Equals(reservation.Status, PaymentReservationStatus.StartRequested, StringComparison.OrdinalIgnoreCase) &&
                                    HasLiveReplugFault(dbContext, reservation.ChargePointId, reservation.ConnectorId, retryOptions);
-            string startHint = PublicStartHintResolver.Resolve(reservation, liveReplugFault, retryOptions);
+            string startHint = PublicStartHintResolver.Resolve(
+                reservation,
+                liveReplugFault,
+                retryOptions,
+                IsStartConfirmationNeeded(dbContext, reservation, retryOptions));
 
             var payload = new
             {
@@ -3627,6 +3714,7 @@ namespace OCPP.Core.Server
                 reservation.Status = PaymentReservationStatus.StartRequested;
                 reservation.RemoteStartAcceptedAtUtc = remoteStartResultAtUtc;
                 reservation.AwaitingReplugAtUtc = null;
+                reservation.ReplugUnpluggedAtUtc = null;
                 dbContext.SaveChanges();
                 _logger.LogInformation("TryStartCharging => Remote start accepted reservation={ReservationId} caller={Caller}", reservation.ReservationId, caller);
                 return ("StartRequested", "Accepted");

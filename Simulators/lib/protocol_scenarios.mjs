@@ -430,7 +430,7 @@ export function createProtocolScenarioDriver({
 
       if (normalizedProtocol === "1.6") {
         const boot = await client.call("BootNotification", {
-          chargePointVendor: scenario === ALFEN_304_SCENARIO ? "Alfen" : "TestVendor",
+          chargePointVendor: scenario === ALFEN_304_SCENARIO ? "Alfen BV" : "TestVendor",
           chargePointModel: "ScenarioDriver",
         });
         assert(boot?.status === "Accepted", `OCPP 1.6 BootNotification not accepted for ${chargePointId}`);
@@ -492,8 +492,9 @@ export function createProtocolScenarioDriver({
     close() {
       client.close();
     },
-    async replug() {
+    async replug({ unpluggedForMs = 0 } = {}) {
       await sendAvailable({ protocol: normalizedProtocol, client, connectorId });
+      await sleep(unpluggedForMs);
       await sendPreparing({ protocol: normalizedProtocol, client, connectorId });
       state.summary.push({ event: "replugged", atUtc: nowIsoUtc() });
     },

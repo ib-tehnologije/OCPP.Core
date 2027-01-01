@@ -10,7 +10,10 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
     /// </summary>
     public class ReplugFaultRule
     {
-        /// <summary>Charge point vendor from the boot notification (case-insensitive). Empty matches any vendor.</summary>
+        /// <summary>
+        /// Charge point vendor from the boot notification (case-insensitive). A longer vendor name that continues
+        /// after a word boundary matches too ("Alfen" matches "Alfen BV"). Empty matches any vendor.
+        /// </summary>
         public string Vendor { get; set; }
 
         /// <summary>Exact (case-insensitive) vendorErrorCode of the status notification.</summary>
@@ -42,6 +45,13 @@ namespace OCPP.Core.Server.Payments.RemoteStartRetry
 
         /// <summary>Minutes the start deadline is kept ahead of now while a re-plug is awaited.</summary>
         public int ReplugGraceMinutes { get; set; } = 2;
+
+        /// <summary>
+        /// Seconds after the cable was unplugged within which a re-plug starts charging automatically. Later (or when
+        /// the unplug was not seen) the payer has to confirm the start on the status page, because another vehicle may
+        /// be connected by then. 0 always asks for the confirmation.
+        /// </summary>
+        public int ReplugAutoStartSeconds { get; set; } = 60;
 
         /// <summary>Do not send the first start while the connector reports a re-plug fault; wait for a clean Preparing.</summary>
         public bool DeferStartOnReplugFault { get; set; } = true;

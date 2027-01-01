@@ -11,6 +11,7 @@
     var startUrlBase = Url.Action("Start", "Public");
     var startPathTemplate = Url.RouteUrl("public-start-path", new { cp = "__cp__", conn = "__conn__" }) ?? string.Empty;
     var stopUrl = Url.Action("Stop", "Payments");
+    var confirmStartUrl = Url.Action("ConfirmStart", "Payments");
     var requestR1InvoiceUrl = Url.Action("RequestR1Invoice", "Payments");
     ViewData["PublicPageTitle"] = "Charging status";
     ViewData["PublicPageDescription"] = "Track charger start, live charging, totals, and invoice details.";
@@ -67,6 +68,9 @@
                 <div class="alert-box warning">
                     <span class="alert-icon">⏳</span>
                     <span id="wait-hint" data-i18n="status.hint.waitDefault">Make sure the cable is plugged into your vehicle. The charger should start the session shortly.</span>
+                </div>
+                <div class="form-section form-section--flush-top" id="confirm-start-section" hidden>
+                    <button type="button" id="confirm-start" class="btn-primary" data-i18n="status.action.confirmStart">Yes, start charging</button>
                 </div>
                 <div class="footer-note">
                     <span data-i18n="status.footer.autoRefresh">Page refreshes automatically</span> · <a href="@cancelUrl" data-i18n="status.action.cancelSession">Cancel session</a> · <a href="@mapUrl" data-i18n="status.action.backToMap">Back to map</a>
@@ -383,6 +387,7 @@
         const startUrlBase = "@startUrlBase";
         const startPathTemplate = "@startPathTemplate";
         const stopUrl = "@stopUrl";
+        const confirmStartUrl = "@confirmStartUrl";
         const requestR1InvoiceUrl = "@requestR1InvoiceUrl";
         const reservationId = "@Model.ReservationId";
 
@@ -406,6 +411,10 @@
         const waitStatus = document.getElementById("wait-status");
         const waitAuthorized = document.getElementById("wait-authorized");
         const waitHint = document.getElementById("wait-hint");
+        const confirmStartSection = document.getElementById("confirm-start-section");
+        const confirmStartButton = document.getElementById("confirm-start");
+        let confirmStartSending = false;
+        let confirmStartFailed = false;
 
         const chargeTimer = document.getElementById("charge-timer");
         const statEnergy = document.getElementById("stat-energy");
@@ -725,6 +734,8 @@
                 const badgeHint = data?.startHint;
                 if (badgeHint === "replug_cable") {
                     badgeText.textContent = t("status.badge.replug");
+                } else if (badgeHint === "confirm_start") {
+                    badgeText.textContent = t("status.badge.confirmStart");
                 } else if (badgeHint === "start_stalled") {
                     badgeText.textContent = t("status.badge.startStalled");
                 } else {
@@ -888,6 +899,14 @@
             const secondsRemaining = deadline ? Math.max(0, Math.floor((deadline.getTime() - Date.now()) / 1000)) : null;
             const idlePausedByWindow = data?.idleBillingPausedByWindow === true;
 
+            if (startHint !== "confirm_start") confirmStartFailed = false;
+            if (confirmStartSection) {
+                const wasHidden = confirmStartSection.hidden;
+                confirmStartSection.hidden = startHint !== "confirm_start";
+                // The payer has limited time to answer, so the button must not stay below the fold.
+                if (wasHidden && !confirmStartSection.hidden) confirmStartSection.scrollIntoView({ block: "center" });
+            }
+
             if (state === "waitingForDisconnect") {
                 waitStatus.textContent = t("status.badge.stopPending");
                 if (waitHint) waitHint.textContent = idlePausedByWindow ? t("status.hint.stopPendingQuiet") : t("status.hint.stopPending");
@@ -900,6 +919,9 @@
             } else if (startHint === "replug_cable") {
                 waitStatus.textContent = t("status.badge.replug");
                 if (waitHint) waitHint.textContent = t("status.hint.replug");
+            } else if (startHint === "confirm_start") {
+                waitStatus.textContent = t("status.badge.confirmStart");
+                if (waitHint) waitHint.textContent = t(confirmStartFailed ? "status.hint.confirmStartFailed" : "status.hint.confirmStart");
             } else if (startHint === "start_stalled") {
                 waitStatus.textContent = t("status.badge.startStalled");
                 if (waitHint) waitHint.textContent = t("status.hint.startStalled");
@@ -1099,6 +1121,45 @@
 
         if (stopChargingButton) {
             stopChargingButton.addEventListener("click", submitStop);
+        }
+
+        async function submitConfirmStart() {
+            if (confirmStartSending) return;
+
+            confirmStartSending = true;
+            confirmStartFailed = false;
+            confirmStartButton.disabled = true;
+            confirmStartButton.textContent = t("status.action.confirmingStart");
+
+            try {
+                const res = await fetch(confirmStartUrl, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ reservationId })
+                });
+                const data = await res.json().catch(() => null);
+                confirmStartFailed = !res.ok || data?.status !== "Accepted";
+            } catch (_) {
+                confirmStartFailed = true;
+            }
+
+            if (confirmStartFailed && waitHint) {
+                waitHint.textContent = t("status.hint.confirmStartFailed");
+            }
+
+            try {
+                await loadStatus();
+            } finally {
+                confirmStartSending = false;
+                confirmStartButton.disabled = false;
+                confirmStartButton.textContent = t("status.action.confirmStart");
+            }
+        }
+
+        if (confirmStartButton) {
+            confirmStartButton.addEventListener("click", submitConfirmStart);
         }
 
         r1BuyerFields.forEach(input => {
