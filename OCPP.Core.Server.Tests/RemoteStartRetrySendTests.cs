@@ -103,6 +103,41 @@ namespace OCPP.Core.Server.Tests
                 SendStatus(connectorId, "Preparing");
             }
 
+            /// <summary>A re-plug that comes longer after the unplug than the automatic window.</summary>
+            public void LateReplug(Guid id, int connectorId = 1)
+            {
+                SendStatus(connectorId, "Available");
+                Update(id, r => r.ReplugUnpluggedAtUtc = DateTime.UtcNow.AddSeconds(-61));
+                SendStatus(connectorId, "Preparing");
+            }
+
+            public async Task<(string Status, string Reason)> Confirm(Guid id)
+            {
+                using var context = CreateContext(DatabasePath);
+                return await Middleware.ConfirmReplugStartAsync(context, id);
+            }
+
+            public async Task<string> StartHint(Guid id)
+            {
+                var (_, body) = await Call("HandlePaymentStatusAsync", "GET", query: $"?reservationId={id}");
+                return (string)Newtonsoft.Json.Linq.JObject.Parse(body)["startHint"];
+            }
+
+            public async Task<(int StatusCode, string Body)> Call(string handler, string httpMethod, string body = "", string query = "")
+            {
+                var method = typeof(OCPPMiddleware).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(method);
+                using var context = CreateContext(DatabasePath);
+                var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+                http.Request.Method = httpMethod;
+                http.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString(query);
+                http.Request.Body = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+                var response = new System.IO.MemoryStream();
+                http.Response.Body = response;
+                await (Task)method.Invoke(Middleware, new object[] { http, context });
+                return (http.Response.StatusCode, System.Text.Encoding.UTF8.GetString(response.ToArray()));
+            }
+
             public async Task<(string Status, string Reason)> StartPaymentReservation(Guid id)
             {
                 var method = typeof(OCPPMiddleware).GetMethod("TryStartPaymentReservationAsync", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -452,6 +487,159 @@ namespace OCPP.Core.Server.Tests
                 Assert.Equal(PaymentReservationStatus.StartRequested, result.Status);
                 Assert.Equal(1, harness.Socket.RemoteStartCount);
             }
+        }
+
+        // ---- late re-plug: the payer confirms ------------------------------------------------------------------
+
+        private static ChargePaymentReservation NewDeferredReservation()
+        {
+            var reservation = NewAuthorizedReservation();
+            reservation.AwaitingPlug = true;
+            reservation.AwaitingReplugAtUtc = DateTime.UtcNow.AddMinutes(-1);
+            return reservation;
+        }
+
+        public static IEnumerable<object[]> BothPaths() => new[] { new object[] { false }, new object[] { true } };
+
+        [Theory]
+        [MemberData(nameof(BothPaths))]
+        public async Task LateReplug_SendsNothingUntilThePayerConfirms_AndThenExactlyOnce(bool deferredFirstStart)
+        {
+            using var harness = new Harness(RetryConfig());
+            var id = harness.AddReservation(deferredFirstStart ? NewDeferredReservation() : NewStartRequestedReservation());
+
+            harness.LateReplug(id);
+            await Settle();
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+            Assert.Equal("confirm_start", await harness.StartHint(id));
+            Assert.True(harness.Load(id).StartDeadlineAtUtc > DateTime.UtcNow.AddSeconds(100));
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => harness.Confirm(id))));
+            await Settle();
+
+            Assert.Single(results, r => r.Status == "Accepted");
+            Assert.Equal(1, harness.Socket.RemoteStartCount);
+            var saved = harness.Load(id);
+            Assert.Equal(PaymentReservationStatus.StartRequested, saved.Status);
+            Assert.Null(saved.AwaitingReplugAtUtc);
+            Assert.Null(saved.ReplugUnpluggedAtUtc);
+            Assert.Equal(deferredFirstStart ? 0 : 1, saved.RemoteStartRetryCount);
+            Assert.Equal("starting", await harness.StartHint(id));
+            Assert.Equal(("NotStarted", "AlreadyRequested"), await harness.Confirm(id));
+        }
+
+        [Theory]
+        [MemberData(nameof(BothPaths))]
+        public async Task LateReplug_ASecondQuickReplugDoesNotReopenTheAutomaticWindow(bool deferredFirstStart)
+        {
+            using var harness = new Harness(RetryConfig());
+            var id = harness.AddReservation(deferredFirstStart ? NewDeferredReservation() : NewStartRequestedReservation());
+
+            harness.LateReplug(id);
+            harness.Replug();
+            await Settle();
+
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+            Assert.Equal("confirm_start", await harness.StartHint(id));
+        }
+
+        [Fact]
+        public async Task LateReplug_ReturningToThePageOrAProviderNotificationDoesNotStart()
+        {
+            using var harness = new Harness(RetryConfig());
+            var id = harness.AddReservation(NewDeferredReservation());
+            harness.LateReplug(id);
+
+            Assert.Equal("AwaitingConfirmation", (await harness.StartPaymentReservation(id)).Reason);
+            harness.Update(id, r => r.AwaitingPlug = false);
+            Assert.Equal("AwaitingConfirmation", (await harness.StartPaymentReservation(id)).Reason);
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+        }
+
+        [Fact]
+        public async Task DeferredStart_IsNotMovedToAnotherConnector()
+        {
+            using var harness = new Harness(RetryConfig());
+            var id = harness.AddReservation(NewDeferredReservation());
+
+            harness.SendStatus(2, "Available");
+            harness.SendStatus(2, "Preparing");
+            await Settle();
+
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+            Assert.Equal(1, harness.Load(id).ConnectorId);
+        }
+
+        [Fact]
+        public async Task Confirm_IsRefusedWhenTheConnectorIsNotReady()
+        {
+            using var harness = new Harness(RetryConfig());
+            var id = harness.AddReservation(NewStartRequestedReservation());
+            harness.LateReplug(id);
+
+            harness.SendStatus(1, "Available");
+            Assert.Equal("replug_cable", await harness.StartHint(id));
+            Assert.Equal(("NotStarted", "NotReady"), await harness.Confirm(id));
+
+            harness.SendStatus(1, "Preparing", errorCode: "OtherError", vendorErrorCode: "304");
+            Assert.Equal("replug_cable", await harness.StartHint(id));
+            Assert.Equal(("NotStarted", "NotReady"), await harness.Confirm(id));
+
+            harness.SendStatus(1, "Preparing");
+            harness.Status.WebSocket = null;
+            Assert.Equal(("NotStarted", "NotReady"), await harness.Confirm(id));
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+            Assert.Equal(0, harness.Load(id).RemoteStartRetryCount);
+        }
+
+        [Fact]
+        public async Task Confirm_RespectsTheRetryCapDeadlineStateAndSwitch()
+        {
+            using (var harness = new Harness(RetryConfig()))
+            {
+                var id = harness.AddReservation(NewStartRequestedReservation());
+                harness.LateReplug(id);
+
+                harness.Update(id, r => r.RemoteStartRetryCount = 2);
+                Assert.Equal("start_stalled", await harness.StartHint(id));
+                Assert.Equal("NotStarted", (await harness.Confirm(id)).Status);
+
+                harness.Update(id, r => { r.RemoteStartRetryCount = 0; r.StartDeadlineAtUtc = DateTime.UtcNow.AddSeconds(-1); });
+                Assert.Equal(("NotStarted", "Expired"), await harness.Confirm(id));
+
+                harness.Update(id, r => { r.StartDeadlineAtUtc = DateTime.UtcNow.AddMinutes(1); r.Status = PaymentReservationStatus.Cancelled; });
+                Assert.Equal(("NotStarted", "NotWaiting"), await harness.Confirm(id));
+                Assert.Equal(0, harness.Socket.RemoteStartCount);
+            }
+
+            using (var harness = new Harness(RetryConfig(false)))
+            {
+                var id = harness.AddReservation(NewStartRequestedReservation());
+                harness.LateReplug(id);
+                Assert.Equal("starting", await harness.StartHint(id));
+                Assert.Equal(("NotStarted", "Disabled"), await harness.Confirm(id));
+                Assert.Equal(0, harness.Socket.RemoteStartCount);
+            }
+        }
+
+        [Fact]
+        public async Task ConfirmEndpoint_ValidatesTheRequestAndReturnsTheResult()
+        {
+            const string handler = "HandlePaymentConfirmStartAsync";
+            using var harness = new Harness(RetryConfig(), vendor: "Alfen BV");
+            var id = harness.AddReservation(NewStartRequestedReservation());
+            harness.LateReplug(id);
+
+            Assert.Equal(405, (await harness.Call(handler, "GET")).StatusCode);
+            Assert.Equal(400, (await harness.Call(handler, "POST", "{}")).StatusCode);
+            Assert.Equal(400, (await harness.Call(handler, "POST", "not json")).StatusCode);
+            Assert.Equal(404, (await harness.Call(handler, "POST", $"{{\"reservationId\":\"{Guid.NewGuid()}\"}}")).StatusCode);
+            Assert.Equal(0, harness.Socket.RemoteStartCount);
+
+            var (statusCode, body) = await harness.Call(handler, "POST", $"{{\"reservationId\":\"{id}\"}}");
+            Assert.Equal(200, statusCode);
+            Assert.Contains("\"status\":\"Accepted\"", body);
+            Assert.Equal(1, harness.Socket.RemoteStartCount);
         }
     }
 }

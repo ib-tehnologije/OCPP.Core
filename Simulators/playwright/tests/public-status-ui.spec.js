@@ -194,8 +194,58 @@ test("public status asks for a re-plug when the charger ignored an accepted star
 
   await expect(page.locator("#status-badge-text")).toHaveText("Re-plug the cable...");
   await expect(page.locator("#wait-hint")).toHaveText(
-    "The charger did not start. Unplug the cable from your vehicle and plug it back in \u2013 charging will start automatically.",
+    "The charger did not start. Unplug the cable from your vehicle and plug it back in right away \u2013 charging will start automatically.",
   );
+});
+
+test("public status starts a late re-plug only after the payer confirms the vehicle", async ({ page }) => {
+  const reservationId = "88888888-8888-8888-8888-888888888888";
+  const waiting = {
+    reservationId,
+    status: "StartRequested",
+    sessionStage: "waiting",
+    startTransactionAtUtc: null,
+    liveOcppStatus: "Preparing",
+    liveChargeRateKw: null,
+    liveSessionEnergyKwh: null,
+    liveMeterKwh: null,
+    remoteStartRetryCount: 0,
+    remoteStartRetryMax: 2,
+  };
+  let confirmed = false;
+  const confirmRequests = [];
+  await page.route("**/Payments/StatusData**", route => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(buildStatusPayload({ ...waiting, startHint: confirmed ? "starting" : "confirm_start" })),
+  }));
+  await page.route("**/Payments/ConfirmStart", route => {
+    confirmRequests.push(route.request().postDataJSON());
+    confirmed = confirmRequests.length > 1;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(confirmed ? { status: "Accepted", reason: "Accepted" } : { status: "NotStarted", reason: "NotReady" }),
+    });
+  });
+
+  await page.goto(`/Payments/Status?reservationId=${reservationId}&origin=public&lang=en`);
+
+  const button = page.locator("#confirm-start");
+  await expect(page.locator("#status-badge-text")).toHaveText("Confirm the start");
+  await expect(page.locator("#wait-hint")).toContainText("Is this your vehicle?");
+  await expect(button).toBeVisible();
+  await expect(button).toBeInViewport();
+  expect(confirmRequests).toHaveLength(0);
+
+  await button.click();
+  await expect(page.locator("#wait-hint")).toContainText("Charging has not started yet.");
+  await expect(button).toBeEnabled();
+
+  await button.click();
+  await expect(button).toBeHidden();
+  await expect(page.locator("#wait-hint")).toHaveText("Charger is starting the session, please wait.");
+  expect(confirmRequests).toEqual([{ reservationId }, { reservationId }]);
 });
 
 test("public status reports a stalled start once the re-plug retries are used up", async ({ page }) => {

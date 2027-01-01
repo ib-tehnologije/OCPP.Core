@@ -176,6 +176,8 @@ def main() -> int:
             "Notifications__SinkDirectory": str(SINK_DIR),
             "Invoices__Enabled": "false",
             "Payments__IdleFeeExcludedTimeZoneId": "UTC",
+            "Payments__RemoteStartRetry__Enabled": "true",
+            "Payments__RemoteStartRetry__MinIntervalSeconds": "0",
             "Hangfire__EnableDashboard": "false",
             **payment_provider_server_env(payment_provider),
         },
