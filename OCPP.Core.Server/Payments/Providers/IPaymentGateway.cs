@@ -248,6 +248,12 @@ namespace OCPP.Core.Server.Payments.Providers
 
         public string FailureCode { get; set; }
         public string FailureMessage { get; set; }
+
+        /// <summary>Result code of the acquirer or card processor behind a decline; null when the PSP reports none.</summary>
+        public string ProcessorResultCode { get; set; }
+
+        /// <summary>Text of the acquirer or card processor behind a decline; null when the PSP reports none.</summary>
+        public string ProcessorResultMessage { get; set; }
     }
 
     public enum PaymentAuthorizationState

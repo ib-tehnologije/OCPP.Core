@@ -72,6 +72,10 @@ namespace OCPP.Core.Database
         public string LastError { get; set; }
         public string FailureCode { get; set; }
         public string FailureMessage { get; set; }
+        /// <summary>Result code of the acquirer or card processor for a declined payment (e.g. "51"), when the provider reports one. For support; not shown to the payer.</summary>
+        public string ProcessorResultCode { get; set; }
+        /// <summary>Text of the acquirer or card processor that belongs to <see cref="ProcessorResultCode"/>.</summary>
+        public string ProcessorResultMessage { get; set; }
         public string OcppIdTag { get; set; }
         public DateTime? StartDeadlineAtUtc { get; set; }
         public DateTime? RemoteStartSentAtUtc { get; set; }

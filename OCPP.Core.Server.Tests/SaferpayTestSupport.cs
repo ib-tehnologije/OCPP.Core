@@ -96,7 +96,9 @@ namespace OCPP.Core.Server.Tests
             string errorMessage = "Request failed",
             string? payerMessage = null,
             string? orderId = null,
-            string? transactionId = null)
+            string? transactionId = null,
+            string? processorResult = null,
+            string? processorMessage = null)
         {
             var body = new JObject
             {
@@ -106,6 +108,8 @@ namespace OCPP.Core.Server.Tests
                 ["ErrorMessage"] = errorMessage
             };
             if (payerMessage != null) body["PayerMessage"] = payerMessage;
+            if (processorResult != null) body["ProcessorResult"] = processorResult;
+            if (processorMessage != null) body["ProcessorMessage"] = processorMessage;
             if (orderId != null) body["OrderId"] = orderId;
             if (transactionId != null) body["TransactionId"] = transactionId;
             return Json(statusCode, body);

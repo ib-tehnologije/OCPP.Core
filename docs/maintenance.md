@@ -129,6 +129,10 @@ The server stores the vendor, model, serial numbers, firmware, modem ICCID/IMSI 
 2. The columns fill as chargers boot. A charger keeps empty columns until its next `BootNotification`.
 3. `MessageLog` holds the raw request of each boot only with `DbMessageLog=2`, and only for as long as the rows are kept.
 
+## Acquirer Result of Declined Payments
+
+Apply migration `AddReservationProcessorResult` **before** starting the new server and management builds. It adds the nullable columns `ProcessorResultCode` and `ProcessorResultMessage` to `ChargePaymentReservation` and does not change existing rows. The previous builds keep working on the new schema; a new build on the old schema fails every query that loads `ChargePaymentReservation`. Only payments declined after the upgrade get values. Local SQLite files need `make sqlite-reset`.
+
 ## Public Terms and Privacy Pages
 
 Some payment acquirers check that the public site shows general terms and a privacy policy, and that the driver accepts the terms before paying.

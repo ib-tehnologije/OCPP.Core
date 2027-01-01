@@ -419,6 +419,8 @@ namespace OCPP.Core.Server.Tests
             Assert.False(status.IsPaid);
             Assert.Equal("TRANSACTION_DECLINED", status.FailureCode);
             Assert.Equal("Card declined (mock)", status.FailureMessage);
+            Assert.Equal("51", status.ProcessorResultCode);
+            Assert.Equal("Insufficient funds (mock)", status.ProcessorResultMessage);
             Assert.Equal(reservationId, status.OwnerReservationId);
             Assert.Null(status.AuthorizationReference);
             Assert.Null(gateway.FindAuthorizationByReservation(reservationId));
